@@ -262,13 +262,16 @@ function DadosOficina() {
 
       <Secao titulo="Dados de exemplo" icone="🧪">
         <p className="mb-3 text-sm text-zinc-500">
-          Apaga TODOS os dados atuais e carrega novamente os veículos, OS, catálogo e estoque de demonstração.
+          Apaga TODOS os dados atuais (menos os usuários) e carrega novamente os veículos, OS, catálogo e estoque de demonstração.
         </p>
         <button className="btn-perigo" onClick={async () => {
           if (!confirm('Tem certeza? Todos os dados atuais serão apagados.')) return
-          await carregarDadosExemplo()
-          alert('Dados de exemplo carregados! Faça login novamente.')
-          window.location.href = '/login'
+          try {
+            await carregarDadosExemplo()
+            alert('Dados de exemplo carregados!')
+          } catch (e) {
+            alert((e as Error).message)
+          }
         }}>Carregar dados de exemplo</button>
       </Secao>
     </div>

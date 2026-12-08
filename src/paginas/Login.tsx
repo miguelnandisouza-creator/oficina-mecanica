@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { paginaInicial, useAuth } from '../contextos/AuthContexto'
 import { useTema } from '../contextos/TemaContexto'
-import { carregarDadosExemplo } from '../data'
 
 // Usuários de demonstração (para clicar e entrar rápido)
 const DEMO = [
@@ -28,7 +27,14 @@ export default function Login() {
   async function fazerLogin(l: string, s: string) {
     setErro('')
     setEnviando(true)
-    const ok = await entrar(l, s)
+    let ok = false
+    try {
+      ok = await entrar(l, s)
+    } catch (e) {
+      setEnviando(false)
+      setErro((e as Error).message)
+      return
+    }
     setEnviando(false)
     if (!ok) { setErro('Usuário ou senha incorretos.'); return }
     const voltar = (local.state as { voltarPara?: string } | null)?.voltarPara
@@ -38,12 +44,6 @@ export default function Login() {
   function aoEnviar(e: FormEvent) {
     e.preventDefault()
     fazerLogin(login, senha)
-  }
-
-  async function recarregarExemplos() {
-    if (!confirm('Isso APAGA todos os dados e carrega os dados de exemplo novamente. Continuar?')) return
-    await carregarDadosExemplo()
-    alert('Dados de exemplo carregados!')
   }
 
   return (
@@ -71,7 +71,7 @@ export default function Login() {
           </div>
           {erro && <p className="rounded-lg bg-red-100 p-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{erro}</p>}
           <button className="btn-primario btn-grande w-full" disabled={enviando || !login || !senha}>
-            {enviando ? 'Entrando…' : 'Entrar'}
+            {enviando ? 'Entrando… (na 1ª vez demora um pouco)' : 'Entrar'}
           </button>
         </form>
 
@@ -87,9 +87,6 @@ export default function Login() {
               </button>
             ))}
           </div>
-          <button onClick={recarregarExemplos} className="mt-4 w-full text-center text-xs text-zinc-500 underline hover:text-destaque-500">
-            Carregar dados de exemplo (apaga tudo)
-          </button>
         </div>
       </div>
     </div>

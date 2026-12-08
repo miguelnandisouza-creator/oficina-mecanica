@@ -1,8 +1,9 @@
-// Área pública do cliente (sem login), acessada pelo código do link
-import { db } from './db'
-import { aplicarRespostaOrcamento } from './kanban'
+// Área pública do cliente (sem login), acessada pelo código do link.
+// Visitantes não podem ler as tabelas: tudo passa por duas funções do banco
+// (obter_acompanhamento e responder_orcamento) que só funcionam com o código certo.
+import { notificarMudanca } from './reativo'
 import { calcularTotais, type Totais } from './ordens'
-import { obterOficina } from './oficina'
+import { q, supabase } from './supabase'
 import type { Etapa, SituacaoOrcamento } from './tipos'
 
 export interface DadosAcompanhamento {
@@ -10,7 +11,6 @@ export interface DadosAcompanhamento {
   etapa: Etapa
   historicoEtapas: { etapa: Etapa; em: number }[]
   primeiroNome: string
-  telefoneCliente: string
   veiculo: { placa: string; marca: string; modelo: string; cor: string }
   oficina: { nome: string; telefone: string; endereco: string; logo: string | null }
   situacaoOrcamento?: SituacaoOrcamento
@@ -21,49 +21,37 @@ export interface DadosAcompanhamento {
   } | null
 }
 
+interface RespostaBanco extends Omit<DadosAcompanhamento, 'orcamento' | 'situacaoOrcamento'> {
+  situacaoOrcamento: SituacaoOrcamento | null
+  orcamento: {
+    maoDeObra: number
+    desconto: number
+    servicos: { descricao: string; preco: number }[]
+    pecas: { nome: string; quantidade: number; precoUnitario: number }[]
+  } | null
+}
+
 export async function obterAcompanhamento(codigo: string): Promise<DadosAcompanhamento | null> {
-  const cartao = await db.cartoes.where('codigo').equals(codigo.toUpperCase()).first()
-  if (!cartao) return null
-  const [veiculo, cliente, oficina] = await Promise.all([
-    db.veiculos.get(cartao.veiculoId),
-    db.clientes.get(cartao.clienteId),
-    obterOficina(),
-  ])
-  const os = cartao.osId ? await db.ordens.get(cartao.osId) : undefined
-
-  // O orçamento só é mostrado depois que a oficina o enviou
-  let orcamento: DadosAcompanhamento['orcamento'] = null
-  if (os && cartao.orcamento) {
-    const servicos = await db.itensServico.where('osId').equals(os.id!).toArray()
-    const pecas = await db.itensPeca.where('osId').equals(os.id!).toArray()
-    orcamento = {
-      servicos: servicos.map((s) => ({ descricao: s.descricao, preco: s.preco })),
-      pecas: pecas.map((p) => ({ nome: p.nome, quantidade: p.quantidade, precoUnitario: p.precoUnitario })),
-      totais: calcularTotais(servicos, pecas, os.maoDeObra, os.desconto),
-    }
-  }
-
+  const d = await q<RespostaBanco | null>(supabase.rpc('obter_acompanhamento', { p_codigo: codigo.toUpperCase() }))
+  if (!d) return null
   return {
-    codigo: cartao.codigo,
-    etapa: cartao.etapa,
-    historicoEtapas: cartao.historicoEtapas,
-    primeiroNome: (cliente?.nome ?? '').split(' ')[0],
-    telefoneCliente: cliente?.telefone ?? '',
-    veiculo: {
-      placa: veiculo?.placa ?? '', marca: veiculo?.marca ?? '',
-      modelo: veiculo?.modelo ?? '', cor: veiculo?.cor ?? '',
-    },
-    oficina: { nome: oficina.nome, telefone: oficina.telefone, endereco: oficina.endereco, logo: oficina.logo },
-    situacaoOrcamento: cartao.orcamento,
-    orcamento,
+    ...d,
+    historicoEtapas: d.historicoEtapas ?? [],
+    situacaoOrcamento: d.situacaoOrcamento ?? undefined,
+    orcamento: d.orcamento
+      ? {
+          servicos: d.orcamento.servicos,
+          pecas: d.orcamento.pecas,
+          totais: calcularTotais(d.orcamento.servicos, d.orcamento.pecas, d.orcamento.maoDeObra, d.orcamento.desconto),
+        }
+      : null,
   }
 }
 
 /** Cliente aprova ou recusa o orçamento pelo link */
 export async function responderOrcamento(codigo: string, aprovado: boolean) {
-  const cartao = await db.cartoes.where('codigo').equals(codigo.toUpperCase()).first()
-  if (!cartao) throw new Error('Link inválido.')
-  await aplicarRespostaOrcamento(cartao.id!, aprovado)
+  await q(supabase.rpc('responder_orcamento', { p_codigo: codigo.toUpperCase(), p_aprovar: aprovado }))
+  notificarMudanca()
 }
 
 /** Monta o link público de acompanhamento */

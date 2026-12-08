@@ -1,8 +1,8 @@
 // Números e gráficos do dashboard da gerência
-import { db } from './db'
+import { q, supabase, todos } from './supabase'
 import { LIMITE_PARADO_MS, NOME_ETAPA, ORDEM_ETAPAS } from './kanban'
 import { calcularTotais } from './ordens'
-import type { Etapa } from './tipos'
+import type { Cartao, Etapa, ItemPeca, ItemServico, OrdemServico, Peca, Usuario, Veiculo } from './tipos'
 
 const DIA = 24 * 60 * 60 * 1000
 
@@ -29,9 +29,19 @@ export async function obterDashboard(): Promise<DadosDashboard> {
   const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1).getTime()
   const inicio30 = inicioHoje - 29 * DIA
 
+  // Busca só as colunas necessárias (sem fotos), em blocos de 1000 linhas
   const [cartoes, ordens, servicos, pecasUsadas, usuarios, estoque, veiculos] = await Promise.all([
-    db.cartoes.toArray(), db.ordens.toArray(), db.itensServico.toArray(), db.itensPeca.toArray(),
-    db.usuarios.toArray(), db.pecas.toArray(), db.veiculos.toArray(),
+    todos<Cartao>((de, ate) => supabase.from('cartoes')
+      .select('id, veiculoId, mecanicoId, etapa, etapaDesde, criadoEm, entregueEm').order('id').range(de, ate)),
+    todos<OrdemServico>((de, ate) => supabase.from('ordens')
+      .select('id, cartaoId, status, criadaEm, finalizadaEm, pagaEm, maoDeObra, desconto, tempoTrabalhadoMs, trabalhandoDesde')
+      .order('id').range(de, ate)),
+    todos<ItemServico>((de, ate) => supabase.from('itens_servico')
+      .select('id, osId, descricao, preco, mecanicoId, criadoEm').order('id').range(de, ate)),
+    todos<ItemPeca>((de, ate) => supabase.from('itens_peca').select('id, osId, quantidade, precoUnitario').order('id').range(de, ate)),
+    q<Usuario[]>(supabase.from('usuarios').select('id, nome, perfil')),
+    q<Peca[]>(supabase.from('pecas').select('nome, quantidade, minimo')),
+    todos<Veiculo>((de, ate) => supabase.from('veiculos').select('id, placa, modelo').order('id').range(de, ate)),
   ])
 
   // Total de cada OS

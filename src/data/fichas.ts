@@ -1,7 +1,7 @@
 // Ficha técnica de entrada: ao salvar, cria automaticamente o cartão no Kanban
-import { db } from './db'
 import { registrarHistorico } from './historico'
 import { gerarCodigo } from './kanban'
+import { q, supabase } from './supabase'
 import { normalizarPlaca } from './veiculos'
 import type { Avaria, Checklist, TipoVeiculo } from './tipos'
 
@@ -19,6 +19,12 @@ export interface NovaFicha {
   assinatura: string | null
 }
 
+/** Insere uma linha e devolve o id criado */
+async function inserir(tabela: string, dados: object): Promise<number> {
+  const linha = await q<{ id: number }>(supabase.from(tabela).insert(dados).select('id').single())
+  return linha.id
+}
+
 /** Salva a ficha e devolve o id do cartão criado no quadro */
 export async function criarFicha(dados: NovaFicha): Promise<number> {
   const placa = normalizarPlaca(dados.veiculo.placa)
@@ -26,49 +32,57 @@ export async function criarFicha(dados: NovaFicha): Promise<number> {
   if (!dados.cliente.nome.trim()) throw new Error('Informe o nome do cliente.')
   if (!dados.reclamacao.trim()) throw new Error('Descreva a reclamação do cliente.')
 
-  return db.transaction('rw', [db.clientes, db.veiculos, db.fichas, db.cartoes, db.historico], async () => {
-    // Impede abrir duas fichas para o mesmo veículo que ainda está na oficina
-    const veiculoExistente = await db.veiculos.where('placa').equals(placa).first()
-    if (veiculoExistente) {
-      const aberto = await db.cartoes.where('veiculoId').equals(veiculoExistente.id!)
-        .filter((c) => c.etapa !== 'entregue').first()
-      if (aberto) throw new Error('Este veículo já está na oficina (ainda não foi entregue).')
-    }
+  // Impede abrir duas fichas para o mesmo veículo que ainda está na oficina
+  const veiculoExistente = await q<{ id: number; clienteId: number } | null>(
+    supabase.from('veiculos').select('id, clienteId').eq('placa', placa).maybeSingle(),
+  )
+  if (veiculoExistente) {
+    const abertos = await q<{ id: number }[]>(
+      supabase.from('cartoes').select('id').eq('veiculoId', veiculoExistente.id).neq('etapa', 'entregue').limit(1),
+    )
+    if (abertos.length) throw new Error('Este veículo já está na oficina (ainda não foi entregue).')
+  }
 
-    // 1) Cliente: reaproveita o dono do veículo, ou procura pelo telefone, ou cria
-    let clienteId = veiculoExistente?.clienteId
-    if (!clienteId && dados.cliente.telefone.trim()) {
-      clienteId = (await db.clientes.where('telefone').equals(dados.cliente.telefone.trim()).first())?.id
-    }
-    const cliente = { nome: dados.cliente.nome.trim(), telefone: dados.cliente.telefone.trim() }
-    if (clienteId) await db.clientes.update(clienteId, cliente)
-    else clienteId = (await db.clientes.add(cliente)) as number
+  // 1) Cliente: reaproveita o dono do veículo, ou procura pelo telefone, ou cria
+  let clienteId = veiculoExistente?.clienteId
+  const telefone = dados.cliente.telefone.trim()
+  if (!clienteId && telefone) {
+    const achados = await q<{ id: number }[]>(supabase.from('clientes').select('id').eq('telefone', telefone).limit(1))
+    clienteId = achados[0]?.id
+  }
+  const cliente = { nome: dados.cliente.nome.trim(), telefone }
+  if (clienteId) await q(supabase.from('clientes').update(cliente).eq('id', clienteId))
+  else clienteId = await inserir('clientes', cliente)
 
-    // 2) Veículo: atualiza (km, cor...) ou cria
-    const veiculo = { ...dados.veiculo, placa, clienteId }
-    let veiculoId = veiculoExistente?.id
-    if (veiculoId) await db.veiculos.update(veiculoId, veiculo)
-    else veiculoId = (await db.veiculos.add(veiculo)) as number
+  // 2) Veículo: atualiza (km, cor...) ou cria
+  const veiculo = { ...dados.veiculo, placa, clienteId }
+  let veiculoId = veiculoExistente?.id
+  if (veiculoId) await q(supabase.from('veiculos').update(veiculo).eq('id', veiculoId))
+  else veiculoId = await inserir('veiculos', veiculo)
 
-    // 3) Ficha
-    const agora = Date.now()
-    const fichaId = (await db.fichas.add({
-      veiculoId, clienteId, mecanicoId: dados.mecanicoId, criadaEm: agora, criadaPor: dados.criadaPor,
-      km: dados.veiculo.km, combustivel: dados.combustivel, checklist: dados.checklist,
-      objetos: dados.objetos, reclamacao: dados.reclamacao, avarias: dados.avarias,
-      fotos: dados.fotos, assinatura: dados.assinatura,
-    })) as number
-
-    // 4) Cartão no Kanban, coluna "Entrada"
-    let codigo = gerarCodigo()
-    while (await db.cartoes.where('codigo').equals(codigo).first()) codigo = gerarCodigo()
-    const cartaoId = (await db.cartoes.add({
-      fichaId, veiculoId, clienteId, mecanicoId: dados.mecanicoId,
-      etapa: 'entrada', etapaDesde: agora, criadoEm: agora, codigo,
-      historicoEtapas: [{ etapa: 'entrada', em: agora }],
-    })) as number
-
-    await registrarHistorico('Criou ficha de entrada', `${placa}: ${dados.veiculo.marca} ${dados.veiculo.modelo}`)
-    return cartaoId
+  // 3) Ficha
+  const agora = Date.now()
+  const fichaId = await inserir('fichas', {
+    veiculoId, clienteId, mecanicoId: dados.mecanicoId, criadaEm: agora, criadaPor: dados.criadaPor,
+    km: dados.veiculo.km, combustivel: dados.combustivel, checklist: dados.checklist,
+    objetos: dados.objetos, reclamacao: dados.reclamacao, avarias: dados.avarias,
+    fotos: dados.fotos, assinatura: dados.assinatura,
   })
+
+  // 4) Cartão no Kanban, coluna "Entrada" (tenta outro código se, por azar, repetir)
+  let cartaoId = 0
+  for (let tentativa = 0; !cartaoId; tentativa++) {
+    try {
+      cartaoId = await inserir('cartoes', {
+        fichaId, veiculoId, clienteId, mecanicoId: dados.mecanicoId,
+        etapa: 'entrada', etapaDesde: agora, criadoEm: agora, codigo: gerarCodigo(),
+        historicoEtapas: [{ etapa: 'entrada', em: agora }],
+      })
+    } catch (e) {
+      if (tentativa >= 4 || !/já existe/i.test((e as Error).message)) throw e
+    }
+  }
+
+  await registrarHistorico('Criou ficha de entrada', `${placa}: ${dados.veiculo.marca} ${dados.veiculo.modelo}`)
+  return cartaoId
 }

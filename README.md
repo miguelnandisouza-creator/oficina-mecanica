@@ -3,8 +3,29 @@
 Sistema web para oficinas (carros, motos, caminhões e utilitários): ficha de entrada, quadro Kanban,
 execução do serviço, ordens de serviço, financeiro, dashboard, área do cliente e rádio da oficina.
 
-Feito com **React + Vite + TypeScript**, **Tailwind CSS**, **React Router**, **Dexie** (banco local no
-navegador), **Recharts** (gráficos) e **dnd-kit** (arrastar e soltar).
+Feito com **React + Vite + TypeScript**, **Tailwind CSS**, **React Router**, **Supabase** (banco de dados
+na nuvem, com login e tempo real), **Recharts** (gráficos) e **dnd-kit** (arrastar e soltar).
+
+---
+
+## 🗄️ Preparar o banco de dados (Supabase): só na primeira vez
+
+1. Entre no seu projeto em [supabase.com](https://supabase.com).
+2. No menu da esquerda, abra **SQL Editor → New query**.
+3. Abra o arquivo [supabase/schema.sql](supabase/schema.sql) deste projeto, copie **tudo**, cole lá
+   e clique em **Run**. Isso cria as tabelas, as regras de segurança e os 5 usuários de teste.
+   (Pode rodar de novo sem medo: ele não apaga dados.)
+4. Em **Project Settings → Data API** copie a **Project URL** (algo como `https://abcd.supabase.co`).
+   Em **Project Settings → API Keys** copie a chave **publishable** (`sb_publishable_...`).
+5. Na pasta do projeto, copie o arquivo `.env.exemplo` com o nome `.env` e preencha:
+
+   ```
+   VITE_SUPABASE_URL=https://abcd.supabase.co
+   VITE_SUPABASE_ANON_KEY=sb_publishable_...
+   ```
+
+> 🔒 **Nunca** coloque a chave **secret** (`sb_secret_...`) no `.env` nem em lugar nenhum do projeto:
+> ela dá acesso total ao banco. O `.env` não vai para o GitHub (está no `.gitignore`).
 
 ---
 
@@ -31,7 +52,7 @@ Para desligar, clique no terminal e aperte **Ctrl + C**.
 
 > 📱 **Testar no celular:** com o `npm run dev` rodando, o terminal mostra também um endereço
 > "Network" (ex.: `http://192.168.0.10:5173`). Abra esse endereço no celular conectado ao mesmo Wi-Fi.
-> Mas atenção à limitação do banco local, explicada mais abaixo.
+> Como os dados ficam no Supabase, todos os aparelhos veem as mesmas informações, em tempo real.
 
 Outros comandos:
 
@@ -54,10 +75,14 @@ Todos com a senha **`1234`**. Na tela de login também há botões de acesso rá
 | `financeiro` | Financeiro | Financeiro | Ordens de serviço (com valores), quadro |
 | `gerente` | Gerente | Gerência | **Tudo**: dashboard, cadastros, histórico e as telas dos outros perfis |
 
-Na primeira vez que o sistema abre, ele carrega sozinho os **dados de exemplo**: 15 veículos
+No primeiro login (banco vazio), o sistema carrega sozinho os **dados de exemplo**: 15 veículos
 espalhados pelas etapas, 45 OS pagas nos últimos 30 dias, 16 serviços no catálogo e 20 peças.
-Para recomeçar do zero com os exemplos, use **"Carregar dados de exemplo"** na tela de login ou em
-**Cadastros → Oficina** (isso apaga tudo).
+Para recomeçar do zero com os exemplos, a gerência usa **"Carregar dados de exemplo"** em
+**Cadastros → Oficina** (isso apaga tudo, menos os usuários).
+
+Os usuários são guardados no **Supabase Auth** (a senha fica criptografada). O login `joao` vira,
+por dentro, o e-mail `joao@oficina.app`; ninguém precisa saber disso. Novos usuários e trocas de
+senha são feitos pela gerência em **Cadastros → Usuários**.
 
 ---
 
@@ -82,14 +107,16 @@ projeto mecanica/
 ├─ package.json          ← lista de bibliotecas e comandos (npm run dev, build…)
 ├─ vite.config.ts        ← configuração do Vite (servidor de desenvolvimento)
 ├─ tsconfig.json         ← configuração do TypeScript
+├─ .env                  ← endereço e chave PÚBLICA do Supabase (não vai pro GitHub)
+├─ supabase/schema.sql   ← cria as tabelas, regras de segurança e usuários no Supabase
 └─ src/
-   ├─ main.tsx           ← ponto de partida: prepara o banco e liga o React
+   ├─ main.tsx           ← ponto de partida: confere o .env e liga o React
    ├─ App.tsx            ← ROTAS: qual tela abre em cada endereço e quem pode ver
    ├─ index.css          ← estilos globais, cores laranja, tema escuro, impressão
    │
    ├─ data/              ← ⭐ CAMADA DE DADOS (a única que fala com o banco)
    │  ├─ index.ts        ← "porta de entrada": as telas importam tudo daqui
-   │  ├─ db.ts           ← definição do banco Dexie (tabelas)
+   │  ├─ supabase.ts     ← conexão com o Supabase
    │  ├─ tipos.ts        ← formato de cada informação (Veículo, OS, Cartão…)
    │  ├─ reativo.ts      ← useDados(): faz a tela se atualizar sozinha
    │  ├─ kanban.ts       ← etapas, botões de ação e movimentação dos cartões
@@ -115,66 +142,26 @@ projeto mecanica/
 
 ---
 
-## ⚠️ Limitação importante do banco local
+## 🔒 Segurança
 
-O Dexie guarda os dados **dentro do navegador** de quem está usando. Isso é ótimo para testar sem
-criar conta em nada, mas significa que **cada navegador tem o seu próprio banco**:
+- Só quem tem login (e está **ativo**) consegue ler ou gravar dados: isso é garantido pelo
+  próprio Supabase, com regras **RLS** (Row Level Security).
+- A página do cliente (`/acompanhar/CÓDIGO`) não tem login: ela usa duas funções do banco
+  (`obter_acompanhamento` e `responder_orcamento`) que só mostram **aquele** veículo, pelo código.
+- A baixa de estoque é feita no servidor (`ajustar_estoque`), então dois mecânicos pegando a mesma
+  peça ao mesmo tempo nunca deixam o estoque negativo.
+- Só a gerência cria/altera usuários e apaga os dados (as funções do banco conferem o perfil).
 
-- o celular do mecânico, o computador do financeiro e a TV **não compartilham** os dados entre si;
-- o link de acompanhamento só mostra o veículo **no mesmo navegador** onde ele foi cadastrado,
-  então no celular do cliente ele aparece como "Link não encontrado";
-- limpar os dados do navegador apaga tudo.
-
-Abas diferentes do **mesmo** navegador se atualizam entre si (dá para abrir o Modo TV numa aba e
-mexer no sistema em outra). Para uso real, com vários aparelhos, é preciso um banco na nuvem,
-como o Supabase. Veja abaixo.
-
-A segurança dos perfis também é só "de tela": como tudo roda no navegador, alguém com conhecimento
-técnico conseguiria ver os dados pelo console. Com o Supabase, as regras de acesso (RLS) passam a ser
-garantidas pelo servidor.
+**Limite conhecido:** esconder os valores do **mecânico** é feito pelas telas e pelas funções de
+`src/data/` (elas nem pedem as colunas de preço ao banco). Mas um mecânico com conhecimento técnico,
+usando o próprio login, conseguiria consultar os preços direto na API. Se isso for importante, o
+próximo passo é separar os preços numa tabela que só financeiro e gerência podem ler (RLS por perfil).
 
 ---
 
-## ☁️ Como trocar o banco local pelo Supabase
+## 🧭 Próximos passos sugeridos
 
-O sistema foi feito para essa troca ser simples: **as telas nunca falam com o banco**, só com as
-funções de `src/data/`. Então a troca acontece **só nessa pasta**.
-
-1. **Crie um projeto** em [supabase.com](https://supabase.com) (tem plano gratuito).
-2. **Crie as tabelas** no editor SQL do Supabase, espelhando `src/data/tipos.ts`
-   (`usuarios`, `clientes`, `veiculos`, `fichas`, `cartoes`, `ordens`, `itens_servico`, `itens_peca`,
-   `catalogo`, `pecas`, `oficina`, `historico`).
-3. **Instale a biblioteca:** `npm install @supabase/supabase-js`
-4. **Crie `src/data/supabase.ts`** com a conexão:
-
-   ```ts
-   import { createClient } from '@supabase/supabase-js'
-   export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY)
-   ```
-
-   e um arquivo `.env` na raiz com `VITE_SUPABASE_URL=...` e `VITE_SUPABASE_ANON_KEY=...`.
-5. **Reescreva cada função** de `src/data/` trocando o Dexie pelo Supabase, mantendo o mesmo nome e
-   o mesmo formato de resposta. Exemplo:
-
-   ```ts
-   // Antes (Dexie)
-   export async function listarPecas() {
-     return db.pecas.orderBy('nome').toArray()
-   }
-   // Depois (Supabase)
-   export async function listarPecas() {
-     const { data, error } = await supabase.from('pecas').select('*').order('nome')
-     if (error) throw error
-     return data
-   }
-   ```
-
-6. **Reescreva `reativo.ts`** (o `useDados`) para buscar os dados e escutar mudanças em tempo real
-   com `supabase.channel(...).on('postgres_changes', ...)`.
-7. **Login:** troque `usuarios.ts` pelo Supabase Auth e crie **regras RLS** (ex.: o mecânico não
-   pode ler a coluna de preços; a página de acompanhamento só lê pelo código).
-8. **Funções com várias etapas** (como `executarAcao` ou `adicionarPecaExecucao`, que mexem em várias
-   tabelas ao mesmo tempo) ficam melhores como *funções no banco* (RPC do Supabase), para não ficarem
-   pela metade se a internet cair.
-
-Nenhum arquivo de `paginas/` ou `componentes/` precisa mudar.
+- Publicar o sistema na internet (ex.: Vercel ou Netlify), colocando as duas variáveis do `.env`
+  nas configurações do site, para o link do cliente funcionar fora do Wi-Fi da oficina.
+- Guardar as fotos no **Supabase Storage** em vez de dentro do banco (fica mais leve).
+- RLS por perfil para os preços (veja "Limite conhecido" acima).

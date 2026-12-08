@@ -1,6 +1,6 @@
 // Dados da oficina (nome, CNPJ, endereço...) usados na impressão da OS
-import { db } from './db'
 import { registrarHistorico } from './historico'
+import { porId, q, supabase } from './supabase'
 import type { Oficina } from './tipos'
 
 export const OFICINA_PADRAO: Oficina = {
@@ -13,10 +13,10 @@ export const OFICINA_PADRAO: Oficina = {
 }
 
 export async function obterOficina(): Promise<Oficina> {
-  return (await db.oficina.get(1)) ?? OFICINA_PADRAO
+  return (await porId<Oficina>('oficina', 1)) ?? OFICINA_PADRAO
 }
 
 export async function salvarOficina(o: Oficina) {
-  await db.oficina.put({ ...o, id: 1 })
+  await q(supabase.from('oficina').upsert({ ...o, id: 1 }))
   await registrarHistorico('Alterou dados da oficina', o.nome)
 }

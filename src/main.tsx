@@ -2,18 +2,33 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
-import { garantirDadosIniciais } from './data'
+import { supabaseConfigurado } from './data'
 import './index.css'
 
-const raiz = createRoot(document.getElementById('root')!)
+/** Aviso mostrado quando o arquivo .env ainda não tem o endereço e a chave do Supabase */
+function ConfiguracaoFaltando() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-zinc-100 p-4 text-zinc-900">
+      <div className="max-w-lg rounded-2xl bg-white p-8 shadow-lg">
+        <h1 className="mb-3 text-2xl font-bold">⚙️ Falta configurar o banco de dados</h1>
+        <p className="mb-3">
+          Crie (ou complete) o arquivo <b>.env</b> na pasta do projeto com estas duas linhas:
+        </p>
+        <pre className="mb-3 overflow-x-auto rounded-lg bg-zinc-900 p-3 text-sm text-green-300">
+{`VITE_SUPABASE_URL=https://SEU-PROJETO.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_...`}
+        </pre>
+        <p className="text-sm text-zinc-600">
+          Depois pare o sistema (Ctrl+C no terminal) e rode <b>npm run dev</b> de novo.
+          Veja o passo a passo no README.md.
+        </p>
+      </div>
+    </div>
+  )
+}
 
-// Na primeira vez (banco vazio), carrega os dados de exemplo antes de abrir
-garantirDadosIniciais()
-  .catch((erro) => console.error('Erro ao preparar o banco local:', erro))
-  .finally(() => {
-    raiz.render(
-      <StrictMode>
-        <App />
-      </StrictMode>,
-    )
-  })
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    {supabaseConfigurado ? <App /> : <ConfiguracaoFaltando />}
+  </StrictMode>,
+)

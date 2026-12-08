@@ -1,9 +1,9 @@
 // =====================================================================
 // QUADRO KANBAN: etapas, cartões e a "regra de negócio" de movimentação
 // =====================================================================
-import { db } from './db'
+import { porId, porIds, q, supabase, todos } from './supabase'
 import { registrarHistorico } from './historico'
-import { calcularTotalDaOS } from './ordens'
+import { calcularTotaisDasOS } from './ordens'
 import type { Cartao, Etapa, OrdemServico, TipoVeiculo, SituacaoOrcamento } from './tipos'
 
 /** Ordem das colunas do quadro */
@@ -95,19 +95,35 @@ export function gerarCodigo(): string {
 }
 
 async function placaDoCartao(cartao: Cartao) {
-  const v = await db.veiculos.get(cartao.veiculoId)
+  const v = await porId<{ placa: string }>('veiculos', cartao.veiculoId, 'placa')
   return v?.placa ?? '?'
 }
 
-/** Cria a OS do cartão, se ainda não existir */
+async function obterCartao(cartaoId: number) {
+  return porId<Cartao>('cartoes', cartaoId)
+}
+
+async function obterOS(osId: number | null | undefined) {
+  return porId<OrdemServico>('ordens', osId)
+}
+
+/** Altera campos da OS ou do cartão */
+export async function atualizarOS(osId: number, dados: Record<string, unknown>) {
+  await q(supabase.from('ordens').update(dados).eq('id', osId))
+}
+async function atualizarCartao(cartaoId: number, dados: Record<string, unknown>) {
+  await q(supabase.from('cartoes').update(dados).eq('id', cartaoId))
+}
+
+/** Cria a OS do cartão, se ainda não existir (o número vem do banco: 1001, 1002...) */
 export async function garantirOS(cartao: Cartao): Promise<OrdemServico> {
   if (cartao.osId) {
-    const existente = await db.ordens.get(cartao.osId)
+    const existente = await obterOS(cartao.osId)
     if (existente) return existente
   }
-  const ultima = await db.ordens.orderBy('numero').last()
-  const os: OrdemServico = {
-    numero: (ultima?.numero ?? 1000) + 1,
+  // Se outra tela acabou de criar a OS deste cartão, reaproveita
+  const jaCriada = await q<OrdemServico[]>(supabase.from('ordens').select('*').eq('cartaoId', cartao.id!).limit(1))
+  const os = jaCriada[0] ?? await q<OrdemServico>(supabase.from('ordens').insert({
     cartaoId: cartao.id!,
     status: 'aberta',
     criadaEm: Date.now(),
@@ -119,11 +135,12 @@ export async function garantirOS(cartao: Cartao): Promise<OrdemServico> {
     trabalhandoDesde: null,
     fotosAntes: [],
     fotosDepois: [],
-  }
-  os.id = await db.ordens.add(os)
+  }).select('*').single())
   cartao.osId = os.id
-  await db.cartoes.update(cartao.id!, { osId: os.id })
-  await registrarHistorico('Criou OS (automático)', `OS nº ${os.numero}, veículo ${await placaDoCartao(cartao)}`)
+  await atualizarCartao(cartao.id!, { osId: os.id })
+  if (!jaCriada[0]) {
+    await registrarHistorico('Criou OS (automático)', `OS nº ${os.numero}, veículo ${await placaDoCartao(cartao)}`)
+  }
   return os
 }
 
@@ -135,11 +152,11 @@ export async function garantirOS(cartao: Cartao): Promise<OrdemServico> {
  */
 async function mudarEtapa(cartao: Cartao, nova: Etapa, iniciarCronometro = false) {
   const agora = Date.now()
-  let os = cartao.osId ? await db.ordens.get(cartao.osId) : undefined
+  let os = await obterOS(cartao.osId)
   if (nova === 'em_servico' && !os) os = await garantirOS(cartao)
 
   if (os) {
-    const mud: Partial<OrdemServico> = {}
+    const mud: Record<string, unknown> = {}
     // Saiu de "em serviço" (ou pausou): soma o tempo trabalhado e para o relógio
     if (os.trabalhandoDesde && nova !== 'em_servico') {
       mud.tempoTrabalhadoMs = os.tempoTrabalhadoMs + (agora - os.trabalhandoDesde)
@@ -154,22 +171,20 @@ async function mudarEtapa(cartao: Cartao, nova: Etapa, iniciarCronometro = false
     }
     if (!servicoTerminado && os.status === 'aguardando_pagamento') {
       mud.status = 'aberta'
-      mud.finalizadaEm = undefined
+      mud.finalizadaEm = null
     }
-    if (Object.keys(mud).length) await db.ordens.update(os.id!, mud)
+    if (Object.keys(mud).length) await atualizarOS(os.id!, mud)
   }
 
   if (cartao.etapa !== nova) {
-    await db.cartoes.update(cartao.id!, {
+    await atualizarCartao(cartao.id!, {
       etapa: nova,
       etapaDesde: agora,
-      historicoEtapas: [...cartao.historicoEtapas, { etapa: nova, em: agora }],
+      historicoEtapas: [...(cartao.historicoEtapas ?? []), { etapa: nova, em: agora }],
       ...(nova === 'entregue' ? { entregueEm: agora } : {}),
     })
   }
 }
-
-const TABELAS_MOVIMENTO = () => [db.cartoes, db.ordens, db.historico, db.veiculos, db.fichas]
 
 // ---------------------------------------------------------------------
 // Funções públicas (usadas pelas telas)
@@ -177,87 +192,65 @@ const TABELAS_MOVIMENTO = () => [db.cartoes, db.ordens, db.historico, db.veiculo
 
 /** Executa um botão de ação de um cartão (Iniciar serviço, Pausar, Finalizar...) */
 export async function executarAcao(cartaoId: number, acao: Acao) {
-  await db.transaction('rw', TABELAS_MOVIMENTO(), async () => {
-    const cartao = await db.cartoes.get(cartaoId)
-    if (!cartao) throw new Error('Cartão não encontrado.')
-    const os = cartao.osId ? await db.ordens.get(cartao.osId) : undefined
-    const placa = await placaDoCartao(cartao)
+  const cartao = await obterCartao(cartaoId)
+  if (!cartao) throw new Error('Cartão não encontrado.')
+  const os = await obterOS(cartao.osId)
+  const placa = await placaDoCartao(cartao)
 
-    switch (acao) {
-      case 'iniciar_diagnostico':
-        await mudarEtapa(cartao, 'diagnostico')
-        break
-      case 'enviar_orcamento':
-        await garantirOS(cartao)
-        await db.cartoes.update(cartaoId, { orcamento: 'pendente' })
-        await mudarEtapa(cartao, 'aguardando_aprovacao')
-        break
-      case 'iniciar_servico':
-        if (cartao.orcamento === 'pendente') await db.cartoes.update(cartaoId, { orcamento: 'aprovado' })
-        await mudarEtapa(cartao, 'em_servico', true)
-        break
-      case 'pausar':
-        if (os?.trabalhandoDesde) {
-          await db.ordens.update(os.id!, {
-            tempoTrabalhadoMs: os.tempoTrabalhadoMs + (Date.now() - os.trabalhandoDesde),
-            trabalhandoDesde: null,
-          })
-        }
-        break
-      case 'retomar':
-        await mudarEtapa(cartao, 'em_servico', true)
-        break
-      case 'aguardar_peca':
-        await mudarEtapa(cartao, 'aguardando_peca')
-        break
-      case 'finalizar':
-        await mudarEtapa(cartao, 'teste_final')
-        break
-      case 'voltar_servico':
-        await mudarEtapa(cartao, 'em_servico', true)
-        break
-      case 'aprovar_teste':
-        await mudarEtapa(cartao, 'pronto')
-        break
-      case 'entregar':
-        await mudarEtapa(cartao, 'entregue')
-        break
-    }
-    const rotulo = acoesDisponiveis(cartao.etapa, !!os?.trabalhandoDesde, !!os?.tempoTrabalhadoMs)
-      .find((a) => a.acao === acao)?.rotulo ?? acao
-    await registrarHistorico(rotulo, `Veículo ${placa}`)
-  })
+  switch (acao) {
+    case 'iniciar_diagnostico':
+      await mudarEtapa(cartao, 'diagnostico')
+      break
+    case 'enviar_orcamento':
+      await garantirOS(cartao)
+      await atualizarCartao(cartaoId, { orcamento: 'pendente' })
+      await mudarEtapa(cartao, 'aguardando_aprovacao')
+      break
+    case 'iniciar_servico':
+      if (cartao.orcamento === 'pendente') await atualizarCartao(cartaoId, { orcamento: 'aprovado' })
+      await mudarEtapa(cartao, 'em_servico', true)
+      break
+    case 'pausar':
+      if (os?.trabalhandoDesde) {
+        await atualizarOS(os.id!, {
+          tempoTrabalhadoMs: os.tempoTrabalhadoMs + (Date.now() - os.trabalhandoDesde),
+          trabalhandoDesde: null,
+        })
+      }
+      break
+    case 'retomar':
+      await mudarEtapa(cartao, 'em_servico', true)
+      break
+    case 'aguardar_peca':
+      await mudarEtapa(cartao, 'aguardando_peca')
+      break
+    case 'finalizar':
+      await mudarEtapa(cartao, 'teste_final')
+      break
+    case 'voltar_servico':
+      await mudarEtapa(cartao, 'em_servico', true)
+      break
+    case 'aprovar_teste':
+      await mudarEtapa(cartao, 'pronto')
+      break
+    case 'entregar':
+      await mudarEtapa(cartao, 'entregue')
+      break
+  }
+  const rotulo = acoesDisponiveis(cartao.etapa, !!os?.trabalhandoDesde, !!os?.tempoTrabalhadoMs)
+    .find((a) => a.acao === acao)?.rotulo ?? acao
+  await registrarHistorico(rotulo, `Veículo ${placa}`)
 }
 
 /** Movimento manual (arrastar e soltar), permitido só para a gerência */
 export async function moverCartao(cartaoId: number, novaEtapa: Etapa) {
-  await db.transaction('rw', TABELAS_MOVIMENTO(), async () => {
-    const cartao = await db.cartoes.get(cartaoId)
-    if (!cartao || cartao.etapa === novaEtapa) return
-    await mudarEtapa(cartao, novaEtapa)
-    await registrarHistorico(
-      'Moveu cartão manualmente',
-      `${await placaDoCartao(cartao)}: ${NOME_ETAPA[cartao.etapa]} → ${NOME_ETAPA[novaEtapa]}`,
-    )
-  })
-}
-
-/** Resposta do cliente ao orçamento (pela área pública) */
-export async function aplicarRespostaOrcamento(cartaoId: number, aprovado: boolean) {
-  await db.transaction('rw', TABELAS_MOVIMENTO(), async () => {
-    const cartao = await db.cartoes.get(cartaoId)
-    if (!cartao || cartao.etapa !== 'aguardando_aprovacao') throw new Error('Este orçamento não está mais aguardando resposta.')
-    const situacao: SituacaoOrcamento = aprovado ? 'aprovado' : 'recusado'
-    await db.cartoes.update(cartaoId, { orcamento: situacao })
-    // Aprovado: vai para "Em serviço" (o mecânico liga o cronômetro quando começar).
-    // Recusado: o veículo fica liberado para retirada.
-    await mudarEtapa(cartao, aprovado ? 'em_servico' : 'pronto')
-    await registrarHistorico(
-      aprovado ? 'Cliente aprovou o orçamento' : 'Cliente recusou o orçamento',
-      `Veículo ${await placaDoCartao(cartao)}`,
-      'Cliente (link de acompanhamento)',
-    )
-  })
+  const cartao = await obterCartao(cartaoId)
+  if (!cartao || cartao.etapa === novaEtapa) return
+  await mudarEtapa(cartao, novaEtapa)
+  await registrarHistorico(
+    'Moveu cartão manualmente',
+    `${await placaDoCartao(cartao)}: ${NOME_ETAPA[cartao.etapa]} → ${NOME_ETAPA[novaEtapa]}`,
+  )
 }
 
 /** Dados que aparecem em cada cartão do quadro (sem valores em dinheiro) */
@@ -280,23 +273,25 @@ export interface CartaoQuadro {
   osId?: number
 }
 
+// Colunas do cartão que o quadro precisa (sem fotos nem assinatura, para ficar leve)
+const COLUNAS_QUADRO = 'id, veiculoId, clienteId, mecanicoId, etapa, etapaDesde, criadoEm, entregueEm, codigo, osId, orcamento'
+
 /**
  * Lista os cartões do quadro. Os "Entregues" aparecem só por alguns dias,
  * para a coluna não ficar enorme.
  */
 export async function listarCartoesQuadro(diasEntregues = 3): Promise<CartaoQuadro[]> {
   const corte = Date.now() - diasEntregues * 24 * 60 * 60 * 1000
-  const cartoes = await db.cartoes
-    .filter((c) => c.etapa !== 'entregue' || (c.entregueEm ?? 0) >= corte)
-    .toArray()
+  const cartoes = await todos<Cartao>((de, ate) => supabase.from('cartoes').select(COLUNAS_QUADRO)
+    .or(`etapa.neq.entregue,entregueEm.gte.${corte}`).order('id').range(de, ate))
   return montarCartoesQuadro(cartoes)
 }
 
 /** Veículos que estão com um mecânico (não entregues) */
 export async function listarMeusVeiculos(mecanicoId: number | null): Promise<CartaoQuadro[]> {
-  const cartoes = await db.cartoes
-    .filter((c) => c.etapa !== 'entregue' && (mecanicoId === null || c.mecanicoId === mecanicoId))
-    .toArray()
+  let consulta = supabase.from('cartoes').select(COLUNAS_QUADRO).neq('etapa', 'entregue')
+  if (mecanicoId !== null) consulta = consulta.eq('mecanicoId', mecanicoId)
+  const cartoes = await q<Cartao[]>(consulta.order('id'))
   const lista = await montarCartoesQuadro(cartoes)
   // Os que estão sendo trabalhados agora primeiro; depois por etapa
   return lista.sort((a, b) =>
@@ -306,34 +301,46 @@ export async function listarMeusVeiculos(mecanicoId: number | null): Promise<Car
 }
 
 async function montarCartoesQuadro(cartoes: Cartao[]): Promise<CartaoQuadro[]> {
-  const veiculos = await db.veiculos.bulkGet(cartoes.map((c) => c.veiculoId))
-  const clientes = await db.clientes.bulkGet(cartoes.map((c) => c.clienteId))
-  const mecanicos = await db.usuarios.bulkGet(cartoes.map((c) => c.mecanicoId))
-  const ordens = await db.ordens.bulkGet(cartoes.map((c) => c.osId ?? -1))
-  return cartoes.map((c, i) => ({
-    id: c.id!,
-    etapa: c.etapa,
-    etapaDesde: c.etapaDesde,
-    criadoEm: c.criadoEm,
-    codigo: c.codigo,
-    placa: veiculos[i]?.placa ?? '?',
-    marca: veiculos[i]?.marca ?? '',
-    modelo: veiculos[i]?.modelo ?? '',
-    tipo: veiculos[i]?.tipo ?? 'carro',
-    cliente: clientes[i]?.nome ?? '',
-    mecanicoId: c.mecanicoId,
-    mecanico: mecanicos[i]?.nome ?? '',
-    trabalhando: !!ordens[i]?.trabalhandoDesde,
-    tempoTrabalhadoMs: ordens[i]?.tempoTrabalhadoMs ?? 0,
-    orcamento: c.orcamento,
-    osId: c.osId,
-  }))
+  // Busca tudo de uma vez (uma consulta por tabela), só as colunas necessárias e SEM valores
+  const [veiculos, clientes, mecanicos, ordens] = await Promise.all([
+    porIds<{ id: number; placa: string; marca: string; modelo: string; tipo: TipoVeiculo }>(
+      'veiculos', cartoes.map((c) => c.veiculoId), 'id, placa, marca, modelo, tipo'),
+    porIds<{ id: number; nome: string }>('clientes', cartoes.map((c) => c.clienteId), 'id, nome'),
+    porIds<{ id: number; nome: string }>('usuarios', cartoes.map((c) => c.mecanicoId), 'id, nome'),
+    porIds<{ id: number; trabalhandoDesde: number | null; tempoTrabalhadoMs: number }>(
+      'ordens', cartoes.map((c) => c.osId), 'id, trabalhandoDesde, tempoTrabalhadoMs'),
+  ])
+  return cartoes.map((c) => {
+    const v = veiculos.get(c.veiculoId)
+    const os = c.osId ? ordens.get(c.osId) : undefined
+    return {
+      id: c.id!,
+      etapa: c.etapa,
+      etapaDesde: c.etapaDesde,
+      criadoEm: c.criadoEm,
+      codigo: c.codigo,
+      placa: v?.placa ?? '?',
+      marca: v?.marca ?? '',
+      modelo: v?.modelo ?? '',
+      tipo: v?.tipo ?? 'carro',
+      cliente: clientes.get(c.clienteId)?.nome ?? '',
+      mecanicoId: c.mecanicoId,
+      mecanico: mecanicos.get(c.mecanicoId)?.nome ?? '',
+      trabalhando: !!os?.trabalhandoDesde,
+      tempoTrabalhadoMs: os?.tempoTrabalhadoMs ?? 0,
+      orcamento: c.orcamento ?? undefined,
+      osId: c.osId ?? undefined,
+    }
+  })
 }
 
 /** Total em dinheiro de cada cartão: SÓ para financeiro e gerência */
 export async function listarTotaisDosCartoes(): Promise<Record<number, number>> {
-  const cartoes = await db.cartoes.filter((c) => !!c.osId && c.etapa !== 'entregue').toArray()
+  const cartoes = await q<{ id: number; osId: number }[]>(
+    supabase.from('cartoes').select('id, osId').not('osId', 'is', null).neq('etapa', 'entregue'),
+  )
+  const totaisPorOS = await calcularTotaisDasOS(cartoes.map((c) => c.osId))
   const totais: Record<number, number> = {}
-  for (const c of cartoes) totais[c.id!] = await calcularTotalDaOS(c.osId!)
+  for (const c of cartoes) totais[c.id] = totaisPorOS.get(c.osId) ?? 0
   return totais
 }

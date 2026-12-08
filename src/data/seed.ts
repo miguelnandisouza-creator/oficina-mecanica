@@ -1,10 +1,11 @@
 // =====================================================================
 // DADOS DE EXEMPLO: para o sistema já abrir "cheio" e dar para testar tudo
 // =====================================================================
-import { db, todasTabelas } from './db'
 import { ORDEM_ETAPAS } from './kanban'
+import { notificarMudanca } from './reativo'
+import { q, supabase } from './supabase'
 import type {
-  Avaria, Cartao, Etapa, ItemPeca, ItemServico, OrdemServico, Peca, ServicoCatalogo, TipoVeiculo,
+  Avaria, Cartao, Etapa, Ficha, ItemPeca, ItemServico, OrdemServico, Peca, ServicoCatalogo, TipoVeiculo,
 } from './tipos'
 
 const HORA = 60 * 60 * 1000
@@ -106,205 +107,245 @@ const RECLAMACOES = [
   'Bateria descarregando', 'Vibração no volante acima de 80 km/h', 'Revisão preventiva',
 ]
 
-/** Apaga tudo e carrega os dados de exemplo */
+/** Envia muitas linhas para uma tabela, em blocos */
+async function inserirEmBlocos(tabela: string, linhas: object[]) {
+  for (let i = 0; i < linhas.length; i += 200) {
+    await q(supabase.from(tabela).insert(linhas.slice(i, i + 200)))
+  }
+}
+
+/**
+ * Apaga os dados (menos os usuários) e carrega os dados de exemplo.
+ * Os usuários ficam no Supabase Auth e não são apagados.
+ */
 export async function carregarDadosExemplo() {
   const { rnd, entre, escolher } = criarAleatorio(20251208)
   const agora = Date.now()
 
-  await db.transaction('rw', todasTabelas(), async () => {
-    for (const t of todasTabelas()) await t.clear()
+  // ---- Usuários que já existem no banco (criados pelo schema.sql) ----
+  const usuarios = await q<{ id: number; login: string; perfil: string; ativo: boolean }[]>(
+    supabase.from('usuarios').select('id, login, perfil, ativo').order('id'),
+  )
+  const mecanicosAtivos = usuarios.filter((u) => u.perfil === 'mecanico' && u.ativo)
+  if (!mecanicosAtivos.length) throw new Error('Cadastre pelo menos um mecânico antes de carregar os exemplos.')
+  const idDe = (login: string) => usuarios.find((u) => u.login === login)?.id
+  const idRecepcao = idDe('recepcao') ?? mecanicosAtivos[0].id
+  const idJoao = idDe('mecanico1') ?? mecanicosAtivos[0].id
+  const idPedro = idDe('mecanico2') ?? mecanicosAtivos[mecanicosAtivos.length - 1].id
+  const mecanicos = [idJoao, idPedro]
 
-    // ---- Usuários (senha 1234 para todos) ----
-    const idRecepcao = (await db.usuarios.add({ login: 'recepcao', nome: 'Recepção', senha: '1234', perfil: 'mecanico', ativo: true })) as number
-    const idJoao = (await db.usuarios.add({ login: 'mecanico1', nome: 'João', senha: '1234', perfil: 'mecanico', ativo: true })) as number
-    const idPedro = (await db.usuarios.add({ login: 'mecanico2', nome: 'Pedro', senha: '1234', perfil: 'mecanico', ativo: true })) as number
-    await db.usuarios.add({ login: 'financeiro', nome: 'Financeiro', senha: '1234', perfil: 'financeiro', ativo: true })
-    await db.usuarios.add({ login: 'gerente', nome: 'Gerente', senha: '1234', perfil: 'gerencia', ativo: true })
-    const mecanicos = [idJoao, idPedro]
+  // Tudo é montado aqui na memória (com os ids já definidos) e enviado no final
+  const oficina = {
+    id: 1,
+    nome: 'Auto Center Chave de Roda',
+    cnpj: '12.345.678/0001-90',
+    endereco: 'Av. das Oficinas, 1500, Centro, São Paulo/SP',
+    telefone: '(11) 3333-4444',
+    logo: null,
+  }
+  const catalogo: ServicoCatalogo[] = CATALOGO.map((s, i) => ({ ...s, id: i + 1 }))
+  const pecas: Peca[] = PECAS.map((p, i) => ({ ...p, id: i + 1 }))
+  const clientes = CLIENTES.map(([nome, telefone], i) => ({ id: i + 1, nome, telefone }))
+  const veiculos = VEICULOS.map(([placa, tipo, marca, modelo, ano, cor], i) => ({
+    id: i + 1, placa, tipo, marca, modelo, ano, cor,
+    km: tipo === 'caminhao' ? entre(180000, 600000) : entre(15000, 140000),
+    clienteId: clientes[i % clientes.length].id,
+  }))
+  const fichas: Ficha[] = []
+  const cartoes: Cartao[] = []
+  const ordens: OrdemServico[] = []
+  const itensServico: ItemServico[] = []
+  const itensPeca: ItemPeca[] = []
 
-    await db.oficina.put({
-      id: 1,
-      nome: 'Auto Center Chave de Roda',
-      cnpj: '12.345.678/0001-90',
-      endereco: 'Av. das Oficinas, 1500, Centro, São Paulo/SP',
-      telefone: '(11) 3333-4444',
-      logo: null,
+  let numeroOS = 1000
+  let codigoSeq = 0
+  const codigo = () => {
+    codigoSeq++
+    const base = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+    return `${base[codigoSeq % 24]}${base[(codigoSeq * 7) % 24]}${base[(codigoSeq * 13) % 24]}${100 + codigoSeq}`
+  }
+
+  const avariasAleatorias = (): Avaria[] =>
+    Array.from({ length: entre(0, 3) }, (_, i) => ({
+      id: `a${i}`, x: entre(15, 85), y: entre(10, 90),
+      tipo: escolher(['risco', 'amassado', 'quebrado'] as const),
+      obs: escolher(['', 'Pequeno', 'Já existia', 'Próximo à maçaneta']),
+    }))
+
+  /** Cria ficha + cartão + (opcional) OS com itens */
+  function criarPassagem(opts: {
+    veiculo: (typeof veiculos)[number]
+    mecanicoId: number
+    entrada: number
+    etapa: Etapa
+    etapaDesde: number
+    comOS: boolean
+    status?: OrdemServico['status']
+    pagaEm?: number
+    finalizadaEm?: number
+    entregueEm?: number
+    trabalhandoDesde?: number | null
+    tempoMs?: number
+    orcamento?: Cartao['orcamento']
+  }) {
+    const v = opts.veiculo
+    const fichaId = fichas.length + 1
+    fichas.push({
+      id: fichaId,
+      veiculoId: v.id, clienteId: v.clienteId, mecanicoId: opts.mecanicoId,
+      criadaEm: opts.entrada, criadaPor: idRecepcao, km: v.km,
+      combustivel: entre(0, 4),
+      checklist: { estepe: rnd() > 0.2, macaco: rnd() > 0.3, triangulo: rnd() > 0.2, documento: rnd() > 0.1 },
+      objetos: escolher(['', '', 'Óculos de sol no porta-luvas', 'Cadeirinha de bebê', 'Pen drive no som']),
+      reclamacao: escolher(RECLAMACOES),
+      avarias: avariasAleatorias(),
+      fotos: [], assinatura: null,
     })
 
-    const catalogoIds = (await db.catalogo.bulkAdd(CATALOGO as ServicoCatalogo[], { allKeys: true })) as number[]
-    const catalogo = CATALOGO.map((s, i) => ({ ...s, id: catalogoIds[i] }))
-    const pecaIds = (await db.pecas.bulkAdd(PECAS as Peca[], { allKeys: true })) as number[]
-    const pecas = PECAS.map((p, i) => ({ ...p, id: pecaIds[i] }))
+    // Histórico de etapas: passa por todas até a etapa atual
+    const idxFinal = ORDEM_ETAPAS.indexOf(opts.etapa)
+    const caminho = ORDEM_ETAPAS.slice(0, idxFinal + 1)
+      .filter((e) => e !== 'aguardando_peca' || opts.etapa === 'aguardando_peca')
+      .filter((e) => e !== 'aguardando_aprovacao' || opts.orcamento)
+    const passo = (opts.etapaDesde - opts.entrada) / Math.max(1, caminho.length - 1)
+    const historicoEtapas = caminho.map((e, i) => ({
+      etapa: e, em: i === caminho.length - 1 ? opts.etapaDesde : Math.round(opts.entrada + passo * i),
+    }))
 
-    const clienteIds = (await db.clientes.bulkAdd(
-      CLIENTES.map(([nome, telefone]) => ({ nome, telefone })), { allKeys: true })) as number[]
-    const veiculos: { id: number; clienteId: number; tipo: TipoVeiculo; km: number }[] = []
-    for (let i = 0; i < VEICULOS.length; i++) {
-      const [placa, tipo, marca, modelo, ano, cor] = VEICULOS[i]
-      const clienteId = clienteIds[i % clienteIds.length]
-      const km = tipo === 'caminhao' ? entre(180000, 600000) : entre(15000, 140000)
-      const id = (await db.veiculos.add({ placa, tipo, marca, modelo, ano, cor, km, clienteId })) as number
-      veiculos.push({ id, clienteId, tipo, km })
+    const cartaoId = cartoes.length + 1
+    const cartao: Cartao = {
+      id: cartaoId,
+      fichaId, veiculoId: v.id, clienteId: v.clienteId, mecanicoId: opts.mecanicoId,
+      etapa: opts.etapa, etapaDesde: opts.etapaDesde, criadoEm: opts.entrada,
+      entregueEm: opts.entregueEm, codigo: codigo(), orcamento: opts.orcamento, historicoEtapas,
     }
+    cartoes.push(cartao)
 
-    let numeroOS = 1000
-    let codigoSeq = 0
-    const codigo = () => {
-      codigoSeq++
-      const base = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
-      return `${base[codigoSeq % 24]}${base[(codigoSeq * 7) % 24]}${base[(codigoSeq * 13) % 24]}${100 + codigoSeq}`
-    }
+    if (opts.comOS) {
+      numeroOS++
+      const osId = ordens.length + 1
+      ordens.push({
+        id: osId,
+        numero: numeroOS, cartaoId, status: opts.status ?? 'aberta',
+        criadaEm: opts.entrada + HORA, finalizadaEm: opts.finalizadaEm, pagaEm: opts.pagaEm,
+        maoDeObra: rnd() > 0.6 ? escolher([50, 80, 100, 150]) : 0,
+        desconto: rnd() > 0.8 ? escolher([20, 30, 50]) : 0,
+        formaPagamento: opts.pagaEm ? escolher(['pix', 'pix', 'cartao', 'dinheiro', 'boleto'] as const) : undefined,
+        observacoesFinanceiro: '', observacoesMecanico: '',
+        tempoTrabalhadoMs: opts.tempoMs ?? 0, trabalhandoDesde: opts.trabalhandoDesde ?? null,
+        fotosAntes: [], fotosDepois: [],
+      })
+      cartao.osId = osId
 
-    const avariasAleatorias = (): Avaria[] =>
-      Array.from({ length: entre(0, 3) }, (_, i) => ({
-        id: `a${i}`, x: entre(15, 85), y: entre(10, 90),
-        tipo: escolher(['risco', 'amassado', 'quebrado'] as const),
-        obs: escolher(['', 'Pequeno', 'Já existia', 'Próximo à maçaneta']),
-      }))
-
-    /** Cria ficha + cartão + (opcional) OS com itens */
-    async function criarPassagem(opts: {
-      veiculo: (typeof veiculos)[number]
-      mecanicoId: number
-      entrada: number
-      etapa: Etapa
-      etapaDesde: number
-      comOS: boolean
-      status?: OrdemServico['status']
-      pagaEm?: number
-      finalizadaEm?: number
-      entregueEm?: number
-      trabalhandoDesde?: number | null
-      tempoMs?: number
-      orcamento?: Cartao['orcamento']
-    }) {
-      const v = opts.veiculo
-      const fichaId = (await db.fichas.add({
-        veiculoId: v.id, clienteId: v.clienteId, mecanicoId: opts.mecanicoId,
-        criadaEm: opts.entrada, criadaPor: idRecepcao, km: v.km,
-        combustivel: entre(0, 4),
-        checklist: { estepe: rnd() > 0.2, macaco: rnd() > 0.3, triangulo: rnd() > 0.2, documento: rnd() > 0.1 },
-        objetos: escolher(['', '', 'Óculos de sol no porta-luvas', 'Cadeirinha de bebê', 'Pen drive no som']),
-        reclamacao: escolher(RECLAMACOES),
-        avarias: avariasAleatorias(),
-        fotos: [], assinatura: null,
-      })) as number
-
-      // Histórico de etapas: passa por todas até a etapa atual
-      const idxFinal = ORDEM_ETAPAS.indexOf(opts.etapa)
-      const caminho = ORDEM_ETAPAS.slice(0, idxFinal + 1)
-        .filter((e) => e !== 'aguardando_peca' || opts.etapa === 'aguardando_peca')
-        .filter((e) => e !== 'aguardando_aprovacao' || opts.orcamento)
-      const passo = (opts.etapaDesde - opts.entrada) / Math.max(1, caminho.length - 1)
-      const historicoEtapas = caminho.map((e, i) => ({
-        etapa: e, em: i === caminho.length - 1 ? opts.etapaDesde : Math.round(opts.entrada + passo * i),
-      }))
-
-      const cartaoId = (await db.cartoes.add({
-        fichaId, veiculoId: v.id, clienteId: v.clienteId, mecanicoId: opts.mecanicoId,
-        etapa: opts.etapa, etapaDesde: opts.etapaDesde, criadoEm: opts.entrada,
-        entregueEm: opts.entregueEm, codigo: codigo(), orcamento: opts.orcamento, historicoEtapas,
-      })) as number
-
-      if (opts.comOS) {
-        numeroOS++
-        const osId = (await db.ordens.add({
-          numero: numeroOS, cartaoId, status: opts.status ?? 'aberta',
-          criadaEm: opts.entrada + HORA, finalizadaEm: opts.finalizadaEm, pagaEm: opts.pagaEm,
-          maoDeObra: rnd() > 0.6 ? escolher([50, 80, 100, 150]) : 0,
-          desconto: rnd() > 0.8 ? escolher([20, 30, 50]) : 0,
-          formaPagamento: opts.pagaEm ? escolher(['pix', 'pix', 'cartao', 'dinheiro', 'boleto'] as const) : undefined,
-          observacoesFinanceiro: '', observacoesMecanico: '',
-          tempoTrabalhadoMs: opts.tempoMs ?? 0, trabalhandoDesde: opts.trabalhandoDesde ?? null,
-          fotosAntes: [], fotosDepois: [],
-        })) as number
-        await db.cartoes.update(cartaoId, { osId })
-
-        const listaServicos = v.tipo === 'moto'
-          ? catalogo.filter((s) => /moto|óleo|bateria/i.test(s.nome))
-          : catalogo.filter((s) => s.nome !== 'Revisão de moto')
-        const itensS: ItemServico[] = []
-        const qtdServicos = entre(1, 3)
-        for (let i = 0; i < qtdServicos; i++) {
-          const s = escolher(listaServicos)
-          if (itensS.some((x) => x.catalogoId === s.id)) continue
-          itensS.push({
-            osId, catalogoId: s.id, descricao: s.nome, preco: s.preco,
-            mecanicoId: opts.mecanicoId, criadoEm: opts.entrada + 2 * HORA,
-          })
-        }
-        await db.itensServico.bulkAdd(itensS)
-        const itensP: ItemPeca[] = []
-        const qtdPecas = entre(0, 3)
-        for (let i = 0; i < qtdPecas; i++) {
-          const p = escolher(pecas)
-          if (itensP.some((x) => x.pecaId === p.id)) continue
-          itensP.push({ osId, pecaId: p.id, nome: p.nome, quantidade: p.nome.includes('litro') ? entre(3, 5) : 1, precoUnitario: p.venda })
-        }
-        await db.itensPeca.bulkAdd(itensP)
+      const listaServicos = v.tipo === 'moto'
+        ? catalogo.filter((s) => /moto|óleo|bateria/i.test(s.nome))
+        : catalogo.filter((s) => s.nome !== 'Revisão de moto')
+      const itensS: ItemServico[] = []
+      const qtdServicos = entre(1, 3)
+      for (let i = 0; i < qtdServicos; i++) {
+        const s = escolher(listaServicos)
+        if (itensS.some((x) => x.catalogoId === s.id)) continue
+        itensS.push({
+          id: itensServico.length + itensS.length + 1,
+          osId, catalogoId: s.id, descricao: s.nome, preco: s.preco,
+          mecanicoId: opts.mecanicoId, criadoEm: opts.entrada + 2 * HORA,
+        })
       }
-      return cartaoId
+      itensServico.push(...itensS)
+      const itensP: ItemPeca[] = []
+      const qtdPecas = entre(0, 3)
+      for (let i = 0; i < qtdPecas; i++) {
+        const p = escolher(pecas)
+        if (itensP.some((x) => x.pecaId === p.id)) continue
+        itensP.push({
+          id: itensPeca.length + itensP.length + 1,
+          osId, pecaId: p.id, nome: p.nome, quantidade: p.nome.includes('litro') ? entre(3, 5) : 1, precoUnitario: p.venda,
+        })
+      }
+      itensPeca.push(...itensP)
     }
+  }
 
-    // ---- 45 passagens antigas, entregues e pagas nos últimos 30 dias ----
-    for (let i = 0; i < 45; i++) {
-      const diasAtras = entre(1, 29)
-      const entrada = agora - diasAtras * DIA - entre(1, 4) * HORA
-      const permanencia = entre(4, 60) * HORA
-      const entregueEm = Math.min(entrada + permanencia, agora - 2 * HORA)
-      await criarPassagem({
-        veiculo: escolher(veiculos), mecanicoId: escolher(mecanicos), entrada,
-        etapa: 'entregue', etapaDesde: entregueEm, entregueEm, comOS: true, status: 'paga',
-        finalizadaEm: entregueEm - HORA, pagaEm: entregueEm, tempoMs: entre(60, 300) * 60 * 1000,
-        orcamento: rnd() > 0.5 ? 'aprovado' : undefined,
-      })
-    }
-
-    // ---- 15 veículos ativos, espalhados pelas etapas ----
-    type Ativo = { etapa: Etapa; horas: number; os: boolean; status?: OrdemServico['status']; trabalhando?: boolean; tempoMin?: number; orcamento?: Cartao['orcamento'] }
-    const ativos: Ativo[] = [
-      { etapa: 'entrada', horas: 1, os: false },
-      { etapa: 'entrada', horas: 3, os: false },
-      { etapa: 'diagnostico', horas: 5, os: false },
-      { etapa: 'diagnostico', horas: 74, os: false },
-      { etapa: 'aguardando_aprovacao', horas: 20, os: true, orcamento: 'pendente' },
-      { etapa: 'aguardando_aprovacao', horas: 84, os: true, orcamento: 'pendente' },
-      { etapa: 'em_servico', horas: 2, os: true, trabalhando: true, tempoMin: 35 },
-      { etapa: 'em_servico', horas: 6, os: true, trabalhando: false, tempoMin: 95 },
-      { etapa: 'em_servico', horas: 1, os: true, trabalhando: true, tempoMin: 0 },
-      { etapa: 'aguardando_peca', horas: 60, os: true, tempoMin: 70 },
-      { etapa: 'aguardando_peca', horas: 10, os: true, tempoMin: 45 },
-      { etapa: 'teste_final', horas: 2, os: true, status: 'aguardando_pagamento', tempoMin: 150 },
-      { etapa: 'pronto', horas: 4, os: true, status: 'aguardando_pagamento', tempoMin: 120 },
-      { etapa: 'pronto', horas: 26, os: true, status: 'paga', tempoMin: 200, orcamento: 'aprovado' },
-      { etapa: 'entregue', horas: 1, os: true, status: 'paga', tempoMin: 90 },
-    ]
-    for (let i = 0; i < ativos.length; i++) {
-      const a = ativos[i]
-      const etapaDesde = agora - a.horas * HORA
-      const entrada = etapaDesde - entre(1, 20) * HORA
-      const terminado = a.status === 'aguardando_pagamento' || a.status === 'paga'
-      await criarPassagem({
-        veiculo: veiculos[i],
-        mecanicoId: i % 5 === 4 ? idRecepcao : mecanicos[i % 2],
-        entrada, etapa: a.etapa, etapaDesde, comOS: a.os, status: a.status,
-        finalizadaEm: terminado ? etapaDesde - HORA : undefined,
-        pagaEm: a.status === 'paga' ? etapaDesde : undefined,
-        entregueEm: a.etapa === 'entregue' ? etapaDesde : undefined,
-        trabalhandoDesde: a.trabalhando ? agora - entre(10, 40) * 60 * 1000 : null,
-        tempoMs: (a.tempoMin ?? 0) * 60 * 1000,
-        orcamento: a.orcamento,
-      })
-    }
-
-    await db.historico.add({
-      em: agora, usuarioId: null, usuarioNome: 'Sistema',
-      acao: 'Carregou dados de exemplo', detalhe: '15 veículos ativos, 45 OS pagas, catálogo e estoque',
+  // ---- 45 passagens antigas, entregues e pagas nos últimos 30 dias ----
+  for (let i = 0; i < 45; i++) {
+    const diasAtras = entre(1, 29)
+    const entrada = agora - diasAtras * DIA - entre(1, 4) * HORA
+    const permanencia = entre(4, 60) * HORA
+    const entregueEm = Math.min(entrada + permanencia, agora - 2 * HORA)
+    criarPassagem({
+      veiculo: escolher(veiculos), mecanicoId: escolher(mecanicos), entrada,
+      etapa: 'entregue', etapaDesde: entregueEm, entregueEm, comOS: true, status: 'paga',
+      finalizadaEm: entregueEm - HORA, pagaEm: entregueEm, tempoMs: entre(60, 300) * 60 * 1000,
+      orcamento: rnd() > 0.5 ? 'aprovado' : undefined,
     })
-  })
+  }
+
+  // ---- 15 veículos ativos, espalhados pelas etapas ----
+  type Ativo = { etapa: Etapa; horas: number; os: boolean; status?: OrdemServico['status']; trabalhando?: boolean; tempoMin?: number; orcamento?: Cartao['orcamento'] }
+  const ativos: Ativo[] = [
+    { etapa: 'entrada', horas: 1, os: false },
+    { etapa: 'entrada', horas: 3, os: false },
+    { etapa: 'diagnostico', horas: 5, os: false },
+    { etapa: 'diagnostico', horas: 74, os: false },
+    { etapa: 'aguardando_aprovacao', horas: 20, os: true, orcamento: 'pendente' },
+    { etapa: 'aguardando_aprovacao', horas: 84, os: true, orcamento: 'pendente' },
+    { etapa: 'em_servico', horas: 2, os: true, trabalhando: true, tempoMin: 35 },
+    { etapa: 'em_servico', horas: 6, os: true, trabalhando: false, tempoMin: 95 },
+    { etapa: 'em_servico', horas: 1, os: true, trabalhando: true, tempoMin: 0 },
+    { etapa: 'aguardando_peca', horas: 60, os: true, tempoMin: 70 },
+    { etapa: 'aguardando_peca', horas: 10, os: true, tempoMin: 45 },
+    { etapa: 'teste_final', horas: 2, os: true, status: 'aguardando_pagamento', tempoMin: 150 },
+    { etapa: 'pronto', horas: 4, os: true, status: 'aguardando_pagamento', tempoMin: 120 },
+    { etapa: 'pronto', horas: 26, os: true, status: 'paga', tempoMin: 200, orcamento: 'aprovado' },
+    { etapa: 'entregue', horas: 1, os: true, status: 'paga', tempoMin: 90 },
+  ]
+  for (let i = 0; i < ativos.length; i++) {
+    const a = ativos[i]
+    const etapaDesde = agora - a.horas * HORA
+    const entrada = etapaDesde - entre(1, 20) * HORA
+    const terminado = a.status === 'aguardando_pagamento' || a.status === 'paga'
+    criarPassagem({
+      veiculo: veiculos[i],
+      mecanicoId: i % 5 === 4 ? idRecepcao : mecanicos[i % 2],
+      entrada, etapa: a.etapa, etapaDesde, comOS: a.os, status: a.status,
+      finalizadaEm: terminado ? etapaDesde - HORA : undefined,
+      pagaEm: a.status === 'paga' ? etapaDesde : undefined,
+      entregueEm: a.etapa === 'entregue' ? etapaDesde : undefined,
+      trabalhandoDesde: a.trabalhando ? agora - entre(10, 40) * 60 * 1000 : null,
+      tempoMs: (a.tempoMin ?? 0) * 60 * 1000,
+      orcamento: a.orcamento,
+    })
+  }
+
+  // ---- Envia tudo para o banco ----
+  await q(supabase.rpc('limpar_dados'))
+  await q(supabase.from('oficina').insert(oficina))
+  await inserirEmBlocos('catalogo', catalogo)
+  await inserirEmBlocos('pecas', pecas)
+  await inserirEmBlocos('clientes', clientes)
+  await inserirEmBlocos('veiculos', veiculos)
+  await inserirEmBlocos('fichas', fichas)
+  await inserirEmBlocos('cartoes', cartoes)
+  await inserirEmBlocos('ordens', ordens)
+  await inserirEmBlocos('itens_servico', itensServico)
+  await inserirEmBlocos('itens_peca', itensPeca)
+  await q(supabase.from('historico').insert({
+    id: 1, em: agora, usuarioId: null, usuarioNome: 'Sistema',
+    acao: 'Carregou dados de exemplo', detalhe: '15 veículos ativos, 45 OS pagas, catálogo e estoque',
+  }))
+  // Acerta os contadores automáticos (próximo id, próximo número de OS)
+  await q(supabase.rpc('ajustar_sequencias'))
+  notificarMudanca()
 }
 
-/** Na primeira vez que o sistema abre (banco vazio), carrega os exemplos */
+/**
+ * Logo depois do login: se o banco estiver vazio (primeira vez),
+ * carrega os dados de exemplo.
+ */
 export async function garantirDadosIniciais() {
-  if ((await db.usuarios.count()) === 0) await carregarDadosExemplo()
+  const { count, error } = await supabase.from('catalogo').select('id', { count: 'exact', head: true })
+  if (error) throw new Error(error.message)
+  if (count) return
+  const cartoes = await q<{ id: number }[]>(supabase.from('cartoes').select('id').limit(1))
+  if (!cartoes.length) await carregarDadosExemplo()
 }

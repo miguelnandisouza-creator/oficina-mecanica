@@ -1,55 +1,66 @@
-// Usuários e login
-import { db } from './db'
+// Usuários e login (o login de verdade é feito pelo Supabase Auth)
 import { registrarHistorico } from './historico'
-import type { Usuario, UsuarioLogado } from './tipos'
+import { notificarMudanca } from './reativo'
+import { DOMINIO_LOGIN, q, supabase } from './supabase'
+import type { Perfil, UsuarioLogado } from './tipos'
 
-function semSenha(u: Usuario): UsuarioLogado {
-  return { id: u.id!, login: u.login, nome: u.nome, perfil: u.perfil }
+interface LinhaUsuario { id: number; login: string; nome: string; perfil: Perfil; ativo: boolean }
+
+function paraLogado(u: LinhaUsuario): UsuarioLogado {
+  return { id: u.id, login: u.login, nome: u.nome, perfil: u.perfil }
 }
 
-/** Confere login e senha. Devolve o usuário (sem a senha) ou null. */
+/** Busca o cadastro do usuário que está logado agora (ou null) */
+export async function obterUsuarioDaSessao(): Promise<UsuarioLogado | null> {
+  const { data } = await supabase.auth.getSession()
+  const authId = data.session?.user.id
+  if (!authId) return null
+  const u = await q<LinhaUsuario | null>(
+    supabase.from('usuarios').select('id, login, nome, perfil, ativo').eq('authId', authId).maybeSingle(),
+  )
+  return u && u.ativo ? paraLogado(u) : null
+}
+
+/** Confere login e senha. Devolve o usuário ou null. */
 export async function entrar(login: string, senha: string): Promise<UsuarioLogado | null> {
-  const u = await db.usuarios.where('login').equals(login.trim().toLowerCase()).first()
-  if (!u || !u.ativo || u.senha !== senha) return null
-  return semSenha(u)
+  const email = `${login.trim().toLowerCase()}@${DOMINIO_LOGIN}`
+  const { error } = await supabase.auth.signInWithPassword({ email, password: senha })
+  if (error) {
+    if (/invalid login credentials/i.test(error.message)) return null
+    throw new Error(/fetch|network/i.test(error.message) ? 'Sem conexão com o servidor.' : error.message)
+  }
+  const u = await obterUsuarioDaSessao()
+  if (!u) await supabase.auth.signOut() // usuário desativado
+  return u
 }
 
-export async function obterUsuarioLogado(id: number): Promise<UsuarioLogado | null> {
-  const u = await db.usuarios.get(id)
-  return u && u.ativo ? semSenha(u) : null
+export async function sairDoSistema() {
+  await supabase.auth.signOut()
 }
 
-/** Lista para a tela de cadastros (sem senha) */
+/** Lista para a tela de cadastros */
 export async function listarUsuarios(): Promise<(UsuarioLogado & { ativo: boolean })[]> {
-  const lista = await db.usuarios.toArray()
-  return lista.map((u) => ({ ...semSenha(u), ativo: u.ativo }))
+  const lista = await q<LinhaUsuario[]>(supabase.from('usuarios').select('id, login, nome, perfil, ativo').order('id'))
+  return lista.map((u) => ({ ...paraLogado(u), ativo: u.ativo }))
 }
 
 /** Mecânicos ativos (para escolher o responsável e para filtros) */
 export async function listarMecanicos(): Promise<UsuarioLogado[]> {
-  const lista = await db.usuarios.where('perfil').equals('mecanico').toArray()
-  return lista.filter((u) => u.ativo).map(semSenha)
+  const lista = await q<LinhaUsuario[]>(
+    supabase.from('usuarios').select('id, login, nome, perfil, ativo').eq('perfil', 'mecanico').eq('ativo', true).order('id'),
+  )
+  return lista.map(paraLogado)
 }
 
-/** Cria ou atualiza um usuário. Se `senha` vier vazia na edição, mantém a atual. */
+/** Cria ou atualiza um usuário (só a gerência). Se `senha` vier vazia na edição, mantém a atual. */
 export async function salvarUsuario(dados: {
-  id?: number; login: string; nome: string; perfil: Usuario['perfil']; senha?: string; ativo: boolean
+  id?: number; login: string; nome: string; perfil: Perfil; senha?: string; ativo: boolean
 }) {
   const login = dados.login.trim().toLowerCase()
-  const existente = await db.usuarios.where('login').equals(login).first()
-  if (existente && existente.id !== dados.id) throw new Error('Já existe um usuário com esse login.')
-
-  if (dados.id) {
-    const atual = await db.usuarios.get(dados.id)
-    if (!atual) throw new Error('Usuário não encontrado.')
-    await db.usuarios.put({
-      ...atual, login, nome: dados.nome, perfil: dados.perfil, ativo: dados.ativo,
-      senha: dados.senha ? dados.senha : atual.senha,
-    })
-    await registrarHistorico('Alterou usuário', `${dados.nome} (${login})`)
-  } else {
-    if (!dados.senha) throw new Error('Informe uma senha.')
-    await db.usuarios.add({ login, nome: dados.nome, perfil: dados.perfil, senha: dados.senha, ativo: dados.ativo })
-    await registrarHistorico('Criou usuário', `${dados.nome} (${login})`)
-  }
+  await q(supabase.rpc('salvar_usuario', {
+    p_id: dados.id ?? null, p_login: login, p_nome: dados.nome.trim(), p_perfil: dados.perfil,
+    p_senha: dados.senha ?? '', p_ativo: dados.ativo,
+  }))
+  await registrarHistorico(dados.id ? 'Alterou usuário' : 'Criou usuário', `${dados.nome} (${login})`)
+  notificarMudanca()
 }

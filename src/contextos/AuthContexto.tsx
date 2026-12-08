@@ -1,9 +1,10 @@
 // Contexto de autenticação: guarda QUEM está logado e oferece entrar/sair
 // para qualquer tela do sistema.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { entrar as entrarNoBanco, obterUsuarioLogado, definirUsuarioAtual, type Perfil, type UsuarioLogado } from '../data'
-
-const CHAVE_SESSAO = 'oficina.sessao'
+import {
+  entrar as entrarNoBanco, sairDoSistema, obterUsuarioDaSessao, definirUsuarioAtual, garantirDadosIniciais,
+  type Perfil, type UsuarioLogado,
+} from '../data'
 
 interface ValorAuth {
   usuario: UsuarioLogado | null
@@ -14,32 +15,42 @@ interface ValorAuth {
 
 const AuthContexto = createContext<ValorAuth | null>(null)
 
+/** Na primeira vez (banco vazio), carrega os dados de exemplo */
+async function prepararBanco() {
+  try {
+    await garantirDadosIniciais()
+  } catch (erro) {
+    console.error('Erro ao preparar os dados iniciais:', erro)
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<UsuarioLogado | null>(null)
   const [carregando, setCarregando] = useState(true)
 
-  // Ao abrir o sistema, recupera a sessão salva no navegador
+  // Ao abrir o sistema, recupera a sessão salva pelo Supabase no navegador
   useEffect(() => {
-    const id = Number(localStorage.getItem(CHAVE_SESSAO))
-    if (!id) { setCarregando(false); return }
-    obterUsuarioLogado(id).then((u) => {
-      setUsuario(u)
-      definirUsuarioAtual(u)
-      setCarregando(false)
-    })
+    obterUsuarioDaSessao()
+      .then(async (u) => {
+        definirUsuarioAtual(u)
+        if (u) await prepararBanco()
+        setUsuario(u)
+      })
+      .catch((erro) => console.error('Erro ao recuperar a sessão:', erro))
+      .finally(() => setCarregando(false))
   }, [])
 
   async function entrar(login: string, senha: string) {
     const u = await entrarNoBanco(login, senha)
     if (!u) return false
-    localStorage.setItem(CHAVE_SESSAO, String(u.id))
     definirUsuarioAtual(u)
+    await prepararBanco()
     setUsuario(u)
     return true
   }
 
   function sair() {
-    localStorage.removeItem(CHAVE_SESSAO)
+    sairDoSistema().catch((erro) => console.error('Erro ao sair:', erro))
     definirUsuarioAtual(null)
     setUsuario(null)
   }

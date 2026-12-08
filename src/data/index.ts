@@ -1,12 +1,13 @@
 // =====================================================================
 // PORTA DE ENTRADA DA CAMADA DE DADOS
 // As telas importam SEMPRE daqui: import { listarOrdens } from '../data'
-// Nunca importe './db' fora desta pasta.
+// Nunca importe './supabase' fora desta pasta.
 // =====================================================================
 export * from './tipos'
-export { useDados } from './reativo'
+export { useDados, notificarMudanca } from './reativo'
+export { supabaseConfigurado } from './supabase'
 export { definirUsuarioAtual, registrarHistorico, listarHistorico } from './historico'
-export { entrar, obterUsuarioLogado, listarUsuarios, listarMecanicos, salvarUsuario } from './usuarios'
+export { entrar, sairDoSistema, obterUsuarioDaSessao, listarUsuarios, listarMecanicos, salvarUsuario } from './usuarios'
 export { listarServicosCatalogo, listarServicosParaMecanico, salvarServicoCatalogo, excluirServicoCatalogo } from './catalogo'
 export { listarPecas, listarPecasParaMecanico, listarPecasEstoqueBaixo, salvarPeca, excluirPeca } from './estoque'
 export { obterOficina, salvarOficina, OFICINA_PADRAO } from './oficina'

@@ -1,5 +1,5 @@
 // Veículos e clientes
-import { db } from './db'
+import { porId, q, supabase } from './supabase'
 import type { Cliente, Etapa, Veiculo } from './tipos'
 
 /** Deixa a placa num formato único: maiúsculas, sem traço nem espaço */
@@ -27,24 +27,34 @@ export async function buscarVeiculoPorPlaca(placa: string): Promise<{
 } | null> {
   const p = normalizarPlaca(placa)
   if (p.length < 7) return null
-  const veiculo = await db.veiculos.where('placa').equals(p).first()
+  const veiculo = await q<Veiculo | null>(supabase.from('veiculos').select('*').eq('placa', p).maybeSingle())
   if (!veiculo) return null
-  const cliente = await db.clientes.get(veiculo.clienteId)
-  const cartoes = await db.cartoes.where('veiculoId').equals(veiculo.id!).toArray()
-  cartoes.sort((a, b) => b.criadoEm - a.criadoEm)
+  const cliente = await porId<Cliente>('clientes', veiculo.clienteId)
+  const cartoes = await q<{ id: number; fichaId: number; osId: number | null; etapa: Etapa; criadoEm: number }[]>(
+    supabase.from('cartoes').select('id, fichaId, osId, etapa, criadoEm')
+      .eq('veiculoId', veiculo.id!).order('criadoEm', { ascending: false }),
+  )
+  if (!cartoes.length) return { veiculo, cliente: cliente ?? undefined, passagens: [] }
 
-  const passagens: PassagemAnterior[] = []
-  for (const c of cartoes) {
-    const ficha = await db.fichas.get(c.fichaId)
-    const servicos = c.osId ? await db.itensServico.where('osId').equals(c.osId).toArray() : []
-    passagens.push({
-      cartaoId: c.id!,
+  // Busca as fichas e os serviços de todas as passagens de uma vez (sem preço)
+  const fichas = await q<{ id: number; reclamacao: string; km: number }[]>(
+    supabase.from('fichas').select('id, reclamacao, km').in('id', cartoes.map((c) => c.fichaId)),
+  )
+  const osIds = cartoes.map((c) => c.osId).filter((i): i is number => !!i)
+  const servicos = osIds.length
+    ? await q<{ osId: number; descricao: string }[]>(supabase.from('itens_servico').select('osId, descricao').in('osId', osIds).order('id'))
+    : []
+
+  const passagens: PassagemAnterior[] = cartoes.map((c) => {
+    const ficha = fichas.find((f) => f.id === c.fichaId)
+    return {
+      cartaoId: c.id,
       data: c.criadoEm,
       etapa: c.etapa,
       reclamacao: ficha?.reclamacao ?? '',
       km: ficha?.km ?? 0,
-      servicos: servicos.map((s) => s.descricao),
-    })
-  }
-  return { veiculo, cliente, passagens }
+      servicos: servicos.filter((s) => s.osId === c.osId).map((s) => s.descricao),
+    }
+  })
+  return { veiculo, cliente: cliente ?? undefined, passagens }
 }

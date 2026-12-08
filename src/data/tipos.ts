@@ -1,20 +1,20 @@
 // =====================================================================
 // TIPOS: descrevem o "formato" de cada informação guardada no banco.
-// Se um dia trocar o Dexie pelo Supabase, estes tipos continuam iguais.
+// Os nomes dos campos são os mesmos das colunas no Supabase.
 // =====================================================================
 
 export type Perfil = 'mecanico' | 'financeiro' | 'gerencia'
 
+/** Usuário (a senha fica guardada só no Supabase Auth, criptografada) */
 export interface Usuario {
   id?: number
   login: string
   nome: string
-  senha: string
   perfil: Perfil
   ativo: boolean
 }
 
-/** Usuário que está logado (nunca carrega a senha) */
+/** Usuário que está logado */
 export interface UsuarioLogado {
   id: number
   login: string

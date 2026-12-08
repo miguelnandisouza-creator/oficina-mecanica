@@ -1,3 +1,8 @@
 node_modules
 dist
 .claude/settings.local.json
+
+# Chaves e configurações locais (nunca enviar ao GitHub)
+.env
+.env.*
+!.env.exemplo
