@@ -18,9 +18,12 @@ function ConfiguracaoFaltando() {
 {`VITE_SUPABASE_URL=https://SEU-PROJETO.supabase.co
 VITE_SUPABASE_ANON_KEY=sb_publishable_...`}
         </pre>
+        <p className="mb-3 text-sm text-zinc-600">
+          <b>No seu computador:</b> depois pare o sistema (Ctrl+C no terminal) e rode <b>npm run dev</b> de novo.
+        </p>
         <p className="text-sm text-zinc-600">
-          Depois pare o sistema (Ctrl+C no terminal) e rode <b>npm run dev</b> de novo.
-          Veja o passo a passo no README.md.
+          <b>Na Vercel:</b> cadastre essas duas variáveis em <b>Settings → Environment Variables</b> e depois
+          faça <b>Deployments → ⋯ → Redeploy</b>. Veja o passo a passo no README.md.
         </p>
       </div>
     </div>
