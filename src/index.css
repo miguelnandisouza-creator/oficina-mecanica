@@ -1,0 +1,72 @@
+/* Tailwind CSS: biblioteca de classes prontas de estilo (ex.: "bg-orange-500 p-4") */
+@import "tailwindcss";
+
+/* O tema escuro é ativado quando a tag <html> tem a classe "dark" */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Cor de destaque da oficina (laranja) */
+@theme {
+  --color-destaque-50: #fff7ed;
+  --color-destaque-100: #ffedd5;
+  --color-destaque-400: #fb923c;
+  --color-destaque-500: #f97316;
+  --color-destaque-600: #ea580c;
+  --color-destaque-700: #c2410c;
+}
+
+html, body, #root {
+  min-height: 100%;
+}
+
+body {
+  @apply bg-zinc-100 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ===== Componentes reutilizáveis (classes nossas) ===== */
+@utility cartao {
+  @apply rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 font-medium transition
+    disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primario {
+  @apply btn bg-destaque-500 text-white hover:bg-destaque-600;
+}
+@utility btn-secundario {
+  @apply btn border border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50
+    dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700;
+}
+@utility btn-perigo {
+  @apply btn bg-red-600 text-white hover:bg-red-700;
+}
+@utility btn-sucesso {
+  @apply btn bg-emerald-600 text-white hover:bg-emerald-700;
+}
+/* Botão gigante, pensado para o dedo do mecânico no celular */
+@utility btn-grande {
+  @apply min-h-14 px-6 py-4 text-lg;
+}
+@utility campo {
+  @apply w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-base outline-none
+    focus:border-destaque-500 focus:ring-2 focus:ring-destaque-500/30
+    dark:border-zinc-700 dark:bg-zinc-800;
+}
+@utility rotulo {
+  @apply mb-1 block text-sm font-medium text-zinc-600 dark:text-zinc-400;
+}
+@utility titulo-pagina {
+  @apply text-2xl font-bold tracking-tight;
+}
+@utility selo {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
+}
+
+
+/* ===== Impressão da OS ===== */
+@media print {
+  .nao-imprimir { display: none !important; }
+  body { background: white !important; color: black !important; }
+  @page { margin: 12mm; }
+}
