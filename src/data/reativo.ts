@@ -60,7 +60,7 @@ if (supabaseConfigurado) {
   let segundos = 0
   setInterval(() => {
     segundos += 15
-    if (document.visibilityState !== 'visible') return
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
     if (!logado || segundos % 60 === 0) avisarTelas()
   }, 15_000)
 }
