@@ -1,13 +1,41 @@
 // Player fixo no rodapé: o "controle remoto" do rádio (o áudio fica no RadioContexto)
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useRadio } from '../contextos/RadioContexto'
+import { useSpotify } from '../contextos/SpotifyContexto'
+import PlayerSpotify from './PlayerSpotify'
+
+type Fonte = 'local' | 'spotify'
+
+/** Escolhe entre o rádio local (músicas do computador) e o Spotify */
+export default function PlayerRadio() {
+  const radio = useRadio()
+  const spotify = useSpotify()
+  const [fonte, setFonte] = useState<Fonte>(() => (localStorage.getItem('oficina.fonte') as Fonte) || 'local')
+
+  function trocar() {
+    const nova: Fonte = fonte === 'local' ? 'spotify' : 'local'
+    // Só uma fonte toca por vez
+    if (nova === 'spotify') radio.pausar()
+    else spotify.pausar()
+    localStorage.setItem('oficina.fonte', nova)
+    setFonte(nova)
+  }
+
+  const seletor = (
+    <button onClick={trocar} title={fonte === 'local' ? 'Trocar para o Spotify' : 'Trocar para o rádio local'}
+      className="shrink-0 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
+      {fonte === 'local' ? '🎧' : '📻'}<span className="hidden xl:inline">{fonte === 'local' ? ' Spotify' : ' Local'}</span>
+    </button>
+  )
+  return fonte === 'spotify' ? <PlayerSpotify seletor={seletor} /> : <BarraRadioLocal seletor={seletor} />
+}
 
 function mmss(s: number) {
   if (!Number.isFinite(s)) return '0:00'
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 }
 
-export default function PlayerRadio() {
+function BarraRadioLocal({ seletor }: { seletor: ReactNode }) {
   const r = useRadio()
   const entrada = useRef<HTMLInputElement>(null)
   const [listaAberta, setListaAberta] = useState(false)
@@ -49,6 +77,7 @@ export default function PlayerRadio() {
       <div className="mx-auto flex h-20 max-w-screen-2xl items-center gap-2 px-3 sm:gap-4 lg:h-16">
         {/* Nome da música */}
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:w-64 sm:flex-none">
+          {seletor}
           <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-destaque-500 text-xl text-white ${r.tocando ? 'animate-pulse' : ''}`}>📻</span>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{atual ? atual.nome : 'Rádio da oficina'}</div>

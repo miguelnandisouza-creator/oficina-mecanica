@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { supabaseConfigurado } from './data'
+import { CAMINHO_RETORNO, concluirRetornoSpotify } from './utils/spotify'
 import './index.css'
 
 /** Aviso mostrado quando o arquivo .env ainda não tem o endereço e a chave do Supabase */
@@ -30,8 +31,14 @@ VITE_SUPABASE_ANON_KEY=sb_publishable_...`}
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {supabaseConfigurado ? <App /> : <ConfiguracaoFaltando />}
-  </StrictMode>,
-)
+function ligar() {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      {supabaseConfigurado ? <App /> : <ConfiguracaoFaltando />}
+    </StrictMode>,
+  )
+}
+
+// Voltando do login do Spotify? Termina o login antes de abrir o sistema.
+if (window.location.pathname === CAMINHO_RETORNO) concluirRetornoSpotify().finally(ligar)
+else ligar()

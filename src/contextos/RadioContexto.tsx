@@ -18,6 +18,7 @@ interface ValorRadio {
   adicionarArquivos: (arquivos: FileList | File[]) => void
   tocarIndice: (i: number) => void
   alternarPlay: () => void
+  pausar: () => void
   anterior: () => void
   proxima: () => void
   buscar: (segundos: number) => void
@@ -145,7 +146,7 @@ export function RadioProvider({ children }: { children: ReactNode }) {
   return (
     <RadioContexto.Provider value={{
       lista, indice, tocando, tempo, duracao, volume, adicionarArquivos, tocarIndice, alternarPlay,
-      anterior, proxima, buscar: (s) => { audio.current.currentTime = s }, mudarVolume: setVolume, remover, limpar,
+      anterior, proxima, pausar: () => audio.current.pause(), buscar: (s) => { audio.current.currentTime = s }, mudarVolume: setVolume, remover, limpar,
     }}>
       {children}
     </RadioContexto.Provider>

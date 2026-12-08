@@ -142,6 +142,31 @@ projeto mecanica/
 
 ---
 
+## 🎧 Spotify no rodapé (opcional)
+
+O player do rodapé tem uma chave **📻 / 🎧**: rádio local (músicas do computador) ou **Spotify**.
+No modo Spotify o sistema vira um "aparelho" do Spotify: dá para escolher playlists, buscar
+músicas, ou puxar para o computador o que está tocando no celular. **Exige Spotify Premium.**
+
+1. Entre em [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) com sua conta
+   Spotify e clique em **Create app**.
+2. Preencha nome e descrição. Em **Redirect URIs** adicione os dois endereços:
+   - `https://oficina-mecanica-inky.vercel.app/spotify-retorno`
+   - `http://127.0.0.1:5173/spotify-retorno`
+3. Em **Which API/SDKs are you planning to use?** marque **Web API** e **Web Playback SDK**. Salve.
+4. Copie o **Client ID** e coloque no `.env` (e na Vercel, como variável **Config**):
+   `VITE_SPOTIFY_CLIENT_ID=...`. **Não** é preciso o "Client secret".
+5. O app começa em "modo de desenvolvimento": só funcionam as contas cadastradas em
+   **User Management** (cadastre o e-mail de cada conta Spotify que vai usar).
+
+> No seu computador, abra o sistema por **http://127.0.0.1:5173** (não `localhost`), senão o
+> Spotify recusa o login.
+
+> ⚖️ Pelas regras do Spotify, contas pessoais são para uso pessoal, não para música ambiente para
+> clientes num estabelecimento comercial.
+
+---
+
 ## 🔒 Segurança
 
 - Só quem tem login (e está **ativo**) consegue ler ou gravar dados: isso é garantido pelo

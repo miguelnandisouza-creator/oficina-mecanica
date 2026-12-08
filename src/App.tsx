@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, paginaInicial, useAuth } from './contextos/AuthContexto'
 import { TemaProvider } from './contextos/TemaContexto'
 import { RadioProvider } from './contextos/RadioContexto'
+import { SpotifyProvider } from './contextos/SpotifyContexto'
 import RotaProtegida, { Carregando } from './componentes/RotaProtegida'
 import Layout from './componentes/Layout'
 import Login from './paginas/Login'
@@ -33,6 +34,7 @@ export default function App() {
     <TemaProvider>
       <AuthProvider>
         <RadioProvider>
+        <SpotifyProvider>
           <BrowserRouter>
             <Routes>
               {/* Públicas (sem login) */}
@@ -75,6 +77,7 @@ export default function App() {
               <Route path="*" element={<Inicio />} />
             </Routes>
           </BrowserRouter>
+        </SpotifyProvider>
         </RadioProvider>
       </AuthProvider>
     </TemaProvider>
