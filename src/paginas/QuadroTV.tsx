@@ -32,13 +32,13 @@ export default function QuadroTV() {
 
   return (
     <div className="flex h-screen flex-col bg-zinc-950 p-3 text-zinc-100 dark">
-      <header className="mb-3 flex items-center gap-4 px-2">
-        <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-destaque-500 text-2xl">🔧</span>
-        <h1 className="text-2xl font-bold">{oficina?.nome ?? 'Oficina'}</h1>
-        <span className="selo bg-destaque-500 text-sm text-white">{ativos} veículos no pátio</span>
-        <div className="ml-auto flex items-center gap-4">
-          <span className="text-sm text-zinc-500">Atualizado às {hora(atualizadoEm)}</span>
-          <span className="font-mono text-3xl font-bold tabular-nums">
+      <header className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 px-2">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-destaque-500 text-2xl">🔧</span>
+        <h1 className="min-w-0 truncate text-xl font-bold sm:text-2xl">{oficina?.nome ?? 'Oficina'}</h1>
+        <span className="selo shrink-0 bg-destaque-500 text-sm text-white">{ativos} veículos no pátio</span>
+        <div className="ml-auto flex items-center gap-2 sm:gap-4">
+          <span className="hidden text-sm text-zinc-500 md:inline">Atualizado às {hora(atualizadoEm)}</span>
+          <span className="font-mono text-xl font-bold tabular-nums sm:text-3xl">
             {new Date(relogio).toLocaleTimeString('pt-BR')}
           </span>
           <button onClick={telaCheia} className="btn bg-zinc-800 text-zinc-200 hover:bg-zinc-700" title="Tela cheia">⛶</button>

@@ -82,8 +82,8 @@ function BarraRadioLocal({ seletor }: { seletor: ReactNode }) {
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{atual ? atual.nome : 'Rádio da oficina'}</div>
             {!atual && (
-              <button className="text-xs text-destaque-600 hover:underline" onClick={() => entrada.current?.click()}>
-                Escolher músicas do computador
+              <button className="whitespace-nowrap text-xs text-destaque-600 hover:underline" onClick={() => entrada.current?.click()}>
+                🎵 Escolher músicas
               </button>
             )}
             {atual && <div className="text-xs text-zinc-500">{r.indice + 1} de {r.lista.length}</div>}

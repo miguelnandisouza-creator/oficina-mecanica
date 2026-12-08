@@ -38,7 +38,7 @@ export default function QuadroKanban({ cartoes, agora, totais, podeArrastar, mod
 
   return (
     <DndContext sensors={sensores} onDragEnd={aoSoltar}>
-      <div className={`flex gap-3 ${modoTV ? 'h-full' : 'overflow-x-auto pb-4'}`}>
+      <div className={`flex gap-3 ${modoTV ? 'h-full overflow-x-auto xl:overflow-x-hidden' : 'overflow-x-auto pb-4'}`}>
         {ORDEM_ETAPAS.map((etapa) => (
           <Coluna
             key={etapa}
@@ -63,14 +63,14 @@ function Coluna({ etapa, cartoes, ...resto }: Omit<Props, 'cartoes'> & { etapa: 
     <div
       ref={setNodeRef}
       className={`flex flex-col rounded-xl border-t-4 ${cor.topo} ${cor.fundo} ${
-        resto.modoTV ? 'min-w-0 flex-1' : 'w-72 shrink-0'
+        resto.modoTV ? 'w-56 shrink-0 xl:w-auto xl:min-w-0 xl:flex-1 xl:shrink' : 'w-72 shrink-0'
       } ${isOver ? 'ring-2 ring-destaque-500' : ''}`}
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <h3 className={`font-semibold leading-tight ${resto.modoTV ? 'text-sm' : ''}`}>{NOME_ETAPA[etapa]}</h3>
         <span className={`selo ${cor.selo}`}>{cartoes.length}</span>
       </div>
-      <div className={`flex flex-1 flex-col gap-2 px-2 pb-2 ${resto.modoTV ? 'overflow-hidden' : 'min-h-24'}`}>
+      <div className={`flex flex-1 flex-col gap-2 px-2 pb-2 ${resto.modoTV ? 'overflow-y-auto xl:overflow-hidden' : 'min-h-24'}`}>
         {cartoes.map((c) => <CartaoKanban key={c.id} cartao={c} {...resto} />)}
       </div>
     </div>
@@ -102,7 +102,7 @@ function CartaoKanban({ cartao: c, agora, totais, podeArrastar, modoTV, aoClicar
       <div className="flex items-start gap-2">
         <IconeVeiculo tipo={c.tipo} className={modoTV ? 'text-xl' : 'text-2xl'} />
         <div className="min-w-0 flex-1">
-          <div className={`font-mono font-bold tracking-wider ${modoTV ? 'text-base' : 'text-lg'}`}>{formatarPlaca(c.placa)}</div>
+          <div className={`whitespace-nowrap font-mono font-bold tracking-wider ${modoTV ? 'text-base' : 'text-lg'}`}>{formatarPlaca(c.placa)}</div>
           <div className="truncate text-sm text-zinc-500">{c.marca} {c.modelo}</div>
         </div>
         {parado && (

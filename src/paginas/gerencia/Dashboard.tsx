@@ -199,7 +199,7 @@ function Numero({ rotulo, valor, icone, destaque }: { rotulo: string; valor: str
       <div className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-zinc-500">
         <span>{icone}</span>{rotulo}
       </div>
-      <div className="mt-1 truncate text-2xl font-bold tabular-nums" title={valor}>{valor}</div>
+      <div className="mt-1 truncate text-lg font-bold tabular-nums sm:text-2xl" title={valor}>{valor}</div>
     </div>
   )
 }
